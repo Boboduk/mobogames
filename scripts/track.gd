@@ -24,9 +24,10 @@ static func paint(canvas: Node2D, distance: float) -> void:
 		canvas.draw_rect(Rect2(left + WIDTH, y, 7, 4), curb)
 		canvas.draw_rect(Rect2(left, y, 2, 4), Color("#ff9ab1"))
 		canvas.draw_rect(Rect2(left + WIDTH - 2, y, 2, 4), Color("#ff9ab1"))
+		canvas.draw_rect(Rect2(middle - 40, y, 2, 4), Color("#e8af65"))
+		canvas.draw_rect(Rect2(middle - 36, y, 2, 4), Color("#e8af65"))
 		if fposmod(world, 62.0) < 21.0:
-			for lane_edge in [-38, 38]:
-				canvas.draw_rect(Rect2(middle + lane_edge, y, 2, 4), Color("#566584"))
+			canvas.draw_rect(Rect2(middle + 38, y, 2, 4), Color("#566584"))
 		if fposmod(world, 47.0) < 4.0:
 			canvas.draw_rect(Rect2(middle + posmod(floori(world) * 13, 184) - 92, y, 3, 1), Color("#313c56"))
 	for segment in range(floori((distance - 145) / 56), ceili((distance + 520) / 56)):

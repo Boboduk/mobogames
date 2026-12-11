@@ -41,10 +41,23 @@ func run() -> void:
 	tap_button(Vector2(160, 423))
 	tap_button(Vector2(160, 390))
 	check(game.state == Main.State.RACE, "Play button did not start a race")
-	tap_button(Vector2(270, 550))
-	check(game.target_lane == 2, "Right-side tap did not change lanes")
-	tap_button(Vector2(80, 550))
-	check(game.target_lane == 1, "Left-side tap did not change lanes")
+	var touch := InputEventScreenTouch.new()
+	touch.index = 0
+	touch.position = Vector2(135, 600)
+	touch.pressed = true
+	root.push_input(touch, true)
+	var pedal := touch.duplicate() as InputEventScreenTouch
+	pedal.index = 1
+	pedal.position = Vector2(315, 600)
+	root.push_input(pedal, true)
+	for frame in range(12):
+		game.update_race(1.0 / 60)
+	check(game.road_offset > 12 and game.speed > 150, "Steering and throttle together")
+	touch.pressed = false
+	pedal.pressed = false
+	root.push_input(touch, true)
+	root.push_input(pedal, true)
+	check(game.held.is_empty(), "Touch release")
 	tap_button(Vector2(320, 40))
 	check(game.state == Main.State.PAUSE, "Pause button did not open")
 	tap_button(Vector2(160, 307))
@@ -53,34 +66,32 @@ func run() -> void:
 	game.effects_on = false
 	game.sound.settings(false, false)
 	game.rng.seed = 123456
-	game.update_race(1.0 / 60.0)
-	check(game.objects.size() >= 4, "First wave did not spawn")
-	var wave_count := 0
-	var last_wave := -1.0
-	for tick in range(60 * 76):
-		var next_coin := INF
-		var steer_to := game.target_lane
-		for object in game.objects:
-			var ahead: float = object.at - game.distance
-			if object.kind == 0 and ahead > 0.0 and ahead < next_coin:
-				next_coin = ahead
-				steer_to = object.lane
-		if next_coin < 122.0:
-			game.target_lane = steer_to
-		game.update_race(1.0 / 60.0)
-		if game.state != Main.State.RACE:
-			check(false, "Following the coin trail crashed at tick %d" % tick)
-			break
-		if game.next_wave != last_wave:
-			wave_count += 1
-			last_wave = game.next_wave
-	check(wave_count > 60 and game.coins > 100, "Endless waves and coin collection did not continue")
-	check(game.speed == 355.0, "Difficulty ramp did not reach its cap")
-	check(game.score > 2500, "Distance and coin score did not accumulate")
-
+	game.start_race()
+	game.update_race(1.0 / 60)
+	check(not game.objects.is_empty(), "Traffic spawn")
 	game.objects.clear()
-	game.objects.append({"at": game.distance, "lane": game.target_lane, "kind": 1, "skin": 0})
-	game.player_x = Track.center(game.distance) + Track.LANES[game.target_lane]
+	game.next_wave = 100000.0
+	game.held[1] = 3
+	for frame in range(180):
+		game.update_race(1.0 / 60)
+	check(game.speed == 420, "Throttle maximum")
+	game.road_offset = 32
+	game.steering_velocity = 0
+	for encounter in range(2):
+		game.objects.append({"at": game.distance + 38, "lane": 1, "kind": 1, "skin": 0, "motion": 66})
+		for frame in range(20):
+			game.update_race(1.0 / 60)
+	check(game.passes == 2 and game.pass_bonus == 225, "Close pass combo")
+	game.held[1] = 2
+	for frame in range(65):
+		game.update_race(1.0 / 60)
+	check(game.speed == 95, "Braking")
+	game.road_offset = 0
+	game.objects.clear()
+	game.objects.append({"at": game.distance, "lane": 1, "kind": 0, "skin": 0})
+	game.update_race(1.0 / 60)
+	check(game.coins == 1, "Coin collection")
+	game.objects.append({"at": game.distance, "lane": 1, "kind": 1, "skin": 0})
 	game.update_race(1.0 / 60.0)
 	check(game.state == Main.State.CRASH and game.particles.size() >= 58, "Crash did not trigger effects")
 	game._physics_process(0.71)
@@ -99,5 +110,5 @@ func run() -> void:
 	game.queue_free()
 	await create_timer(0.20).timeout
 	await process_frame
-	print("Smoke test: menu, sound settings, steering, pause, %d waves, coins, crash, records, retry" % wave_count)
+	print("Smoke test: menu, sound settings, steering, pause, pedals, traffic, close passes, coins, crash, records, retry")
 	quit(1 if failed else 0)

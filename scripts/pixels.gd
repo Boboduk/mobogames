@@ -37,6 +37,10 @@ static func car(light: String, body: String, dark: String) -> ImageTexture:
 
 # Five bits per row, most significant bit at the left of the glyph.
 const TITLE_GLYPHS := {
+	"Y": [17,17,10,4,4,4,4], "O": [14,17,17,17,17,17,14],
+	"D": [30,17,17,17,17,17,30], "A": [14,17,17,31,17,17,17],
+	"S": [15,16,16,14,1,1,30], "C": [14,17,16,16,16,17,14],
+	"R": [30,17,17,30,20,18,17],
 	"Н": [17, 17, 17, 31, 17, 17, 17],
 	"Е": [31, 16, 16, 30, 16, 16, 31],
 	"О": [14, 17, 17, 17, 17, 17, 14],

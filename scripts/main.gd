@@ -33,8 +33,14 @@ var attract_distance := 0.0
 var elapsed := 0.0
 var speed := 150.0
 var next_wave := 540.0
-var safe_lane := 1
-var target_lane := 1
+var road_offset := 0.0
+var steering_velocity := 0.0
+var held := {}
+var pass_bonus := 0
+var passes := 0
+var combo := 0
+var combo_time := 0.0
+var hud_pass: Label
 var player_x := 180.0
 var coins := 0
 var score := 0
@@ -113,8 +119,12 @@ func start_race() -> void:
 	elapsed = 0.0
 	speed = 150.0
 	next_wave = 320.0
-	safe_lane = 1
-	target_lane = 1
+	road_offset = 0.0
+	steering_velocity = 0.0
+	pass_bonus = 0
+	passes = 0
+	combo = 0
+	combo_time = 0.0
 	player_x = Track.center(0.0)
 	coins = 0
 	score = 0
@@ -124,22 +134,29 @@ func start_race() -> void:
 	particles.clear()
 	show_screen(State.RACE)
 
-func steer(direction: int) -> void:
-	target_lane = clampi(target_lane + direction, 0, Track.LANES.size() - 1)
+func update_pad(id: int, point: Vector2, pressed: bool) -> void:
+	if not pressed or point.y < 569:
+		held.erase(id)
+		return
+	held[id] = clampi(int(point.x / 90.0), 0, 3)
+
+func _input(event: InputEvent) -> void:
+	if state != State.RACE:
+		return
+	if event is InputEventScreenTouch:
+		update_pad(event.index, event.position, event.pressed and not event.canceled)
+	elif event is InputEventScreenDrag:
+		update_pad(event.index, event.position, true)
+	elif event.device != InputEvent.DEVICE_ID_EMULATION:
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			update_pad(-1, event.position, event.pressed)
+		elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+			update_pad(-1, event.position, true)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		go_back()
 		get_viewport().set_input_as_handled()
-		return
-	if state != State.RACE:
-		return
-	if event.is_action_pressed("ui_left"):
-		steer(-1)
-	elif event.is_action_pressed("ui_right"):
-		steer(1)
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		steer(-1 if event.position.x < 180.0 else 1)
 
 func _physics_process(delta: float) -> void:
 	if state == State.RACE:
@@ -155,15 +172,23 @@ func _physics_process(delta: float) -> void:
 
 func update_race(delta: float) -> void:
 	elapsed += delta
-	speed = minf(355.0, 150.0 + elapsed * 3.2)
+	var gas := held.values().has(3) or Input.is_action_pressed("ui_up")
+	var brake := held.values().has(2) or Input.is_action_pressed("ui_down")
+	var pace := 95.0 if brake else (420.0 if gas else 210.0)
+	speed = move_toward(speed, pace, delta * (330.0 if brake else 110.0))
 	distance += speed * delta
-	var desired_x: float = Track.center(distance) + Track.LANES[target_lane]
-	player_x = move_toward(player_x, desired_x, 455.0 * delta)
-	score = int(distance / 10.0) + coins * 25
+	var right := held.values().has(1) or Input.is_action_pressed("ui_right")
+	var left := held.values().has(0) or Input.is_action_pressed("ui_left")
+	steering_velocity = move_toward(steering_velocity, (int(right) - int(left)) * 220.0, 1200.0 * delta)
+	road_offset = clampf(road_offset + steering_velocity * delta, -98.0, 98.0)
+	player_x = Track.center(distance) + road_offset
+	combo_time = maxf(0.0, combo_time - delta)
+	if combo_time == 0:
+		combo = 0
+	score = int(distance / 10.0) + coins * 25 + pass_bonus
 	while next_wave - distance < 555.0:
 		spawn_wave(next_wave)
-		var reaction_gap := lerpf(182.0, 158.0, clampf(elapsed / 65.0, 0.0, 1.0))
-		next_wave += reaction_gap + rng.randf_range(0.0, 34.0)
+		next_wave += maxf(100.0, 216.0 - elapsed * 1.65) + rng.randf_range(0, 45)
 	dust_time -= delta
 	if dust_time <= 0.0:
 		dust_time = 0.055
@@ -171,11 +196,23 @@ func update_race(delta: float) -> void:
 	update_particles(delta)
 	for i in range(objects.size() - 1, -1, -1):
 		var object := objects[i]
+		object.at += float(object.get("motion", 0.0)) * delta
 		var point := object_position(object)
+		var gap := absf(point.x - player_x)
+		if object.kind == 1 and absf(point.y - Track.PLAYER_Y) < 15 and gap >= 24 and gap < 39 and speed >= 255:
+			object.close = true
+		if object.kind == 1 and object.get("close", false) and point.y > Track.PLAYER_Y + 32:
+			object.close = false
+			combo = mini(combo + 1, 5)
+			combo_time = 4.0
+			passes += 1
+			pass_bonus += 75 * combo
+			score += 75 * combo
+			burst(point, 8, MINT, 55, 0.32)
 		if point.y > 670.0:
 			objects.remove_at(i)
-		elif absf(point.x - player_x) < (18.0 if object.kind == 1 else 21.0):
-			var collision_depth := 22.0 if object.kind != 2 else 18.0
+		elif absf(point.x - player_x) < (24.0 if object.kind == 1 else 21.0):
+			var collision_depth := 30.0 if object.kind == 1 else 18.0
 			if absf(point.y - Track.PLAYER_Y) < collision_depth:
 				if object.kind != 0:
 					finish_race()
@@ -185,28 +222,27 @@ func update_race(delta: float) -> void:
 				sound.play_effect(false, effects_on)
 				burst(point, 11, GOLD, 85.0, 0.38)
 				objects.remove_at(i)
+	hud_pass.text = "ОБГОН ×%d" % combo if combo > 0 else "ОБГОНЫ  %d" % passes
 	hud_score.text = "%05d" % score
 	hud_coins.text = "◆  %02d" % coins
 	hud_speed.text = "%03d КМ/Ч" % int(speed * 0.72)
 
 func spawn_wave(at: float) -> void:
-	var easy := at < 900.0
-	var min_lane := maxi(0, safe_lane - 1)
-	var max_lane := mini(2, safe_lane + 1)
-	safe_lane = rng.randi_range(min_lane, max_lane)
-	for lane in range(3):
-		if lane == safe_lane:
-			for offset in [-35.0, 0.0, 35.0]:
-				objects.append({"at": at + offset, "lane": lane, "kind": 0, "skin": 0})
-		elif not easy or lane == (safe_lane + 1) % 3:
-			var kind := 1 if rng.randf() < 0.7 else 2
-			objects.append({"at": at, "lane": lane, "kind": kind, "skin": rng.randi_range(0, 2)})
+	var lane := rng.randi_range(0, 2)
+	# Opposing traffic uses the left lane. Equal cruising speeds in each lane
+	# keep cars travelling in the same direction from piling up.
+	var motion: float = [-82.0, 66.0, 89.0][lane]
+	for car in objects:
+		if car.kind == 1 and car.lane == lane and absf(car.at - at) < 85:
+			return
+	var kind := 2 if rng.randf() < 0.09 else 1
+	objects.append({"at": at, "lane": lane, "kind": kind, "skin": rng.randi_range(0, 2),
+		"motion": motion if kind == 1 else 0.0})
+	if rng.randf() < 0.53:
+		objects.append({"at": at + 22, "lane": (lane + 1) % 3, "kind": 0, "skin": 0})
 
 func object_position(object: Dictionary) -> Vector2:
-	var world: float = object.at
-	if object.kind == 1:
-		world += sin(elapsed * 1.65 + world / 75.0) * 9.0
-	return Vector2(Track.center(world) + Track.LANES[object.lane], Track.PLAYER_Y + distance - world)
+	return Vector2(Track.center(object.at) + Track.LANES[object.lane], Track.PLAYER_Y + distance - object.at)
 
 func finish_race() -> void:
 	new_record = records.is_empty() or score > records[0]
@@ -262,7 +298,12 @@ func _draw() -> void:
 				var spin := 0.45 + 0.55 * absf(sin(elapsed * 10.0 + object.at / 70.0))
 				paint_sprite(coin_sprite, point, 2.0, spin)
 			1:
-				paint_sprite(rivals[object.skin], point, 2.0)
+				if object.get("motion", 0) < 0:
+					draw_set_transform(point, PI)
+					paint_sprite(rivals[object.skin], Vector2.ZERO, 2.0)
+					draw_set_transform(Vector2.ZERO)
+				else:
+					paint_sprite(rivals[object.skin], point, 2.0)
 			2:
 				paint_sprite(cone_sprite, point, 2.5)
 	for particle in particles:
@@ -272,7 +313,12 @@ func _draw() -> void:
 	if state in [State.RACE, State.PAUSE]:
 		var point := Vector2(player_x, Track.PLAYER_Y)
 		draw_rect(Rect2(point + Vector2(-14, -11), Vector2(28, 32)), Color("#101426aa"))
-		paint_sprite(player, point, 2.5)
+		draw_set_transform(point, steering_velocity / 1200.0)
+		paint_sprite(player, Vector2.ZERO, 2.5)
+		if held.values().has(2) or Input.is_action_pressed("ui_down"):
+			for x in [-12, 8]:
+				draw_rect(Rect2(x, 12, 4, 3), Color("#ff486d"))
+		draw_set_transform(Vector2.ZERO)
 	elif state == State.CRASH and crash_time < 0.42:
 		paint_sprite(blast_sprite, Vector2(player_x, Track.PLAYER_Y), 2.7 + 7.0 * crash_time)
 	if state == State.RACE:
@@ -282,8 +328,7 @@ func _draw() -> void:
 		draw_rect(Rect2(179, 601, 2, 23), Color("#435374"))
 
 func paint_showcase() -> void:
-	Pixels.title(self, "НЕОНОВЫЙ", 67, 5, WHITE)
-	Pixels.title(self, "ВИРАЖ", 110, 6, PINK)
+	Pixels.title(self, "YODASCAR", 88, 6, WHITE)
 	draw_rect(Rect2(25, 167, 310, 168), Color("#0a1222"))
 	draw_rect(Rect2(31, 173, 298, 156), Color("#26324c"))
 	for y in range(177, 324, 15):
@@ -362,6 +407,7 @@ func card(y: int, height: int) -> void:
 	block(Rect2(24, y, 32, 2), MINT)
 
 func show_screen(next: State) -> void:
+	held.clear()
 	state = next
 	for control in overlay.get_children():
 		overlay.remove_child(control)
@@ -372,15 +418,18 @@ func show_screen(next: State) -> void:
 			action("▶   ИГРАТЬ", Rect2(30, 360, 300, 58), start_race, true)
 			action("ТАБЛИЦА РЕКОРДОВ", Rect2(30, 435, 300, 48), show_screen.bind(State.RECORDS))
 			action("НАСТРОЙКИ ЗВУКА", Rect2(30, 495, 300, 48), show_screen.bind(State.SETTINGS))
-			title_label("Тап слева или справа меняет полосу", Rect2(19, 572, 322, 25), 14, MUTED)
+			title_label("Близкий обгон от 184 км/ч даёт бонус", Rect2(19, 572, 322, 25), 14, MUTED)
 		State.RACE:
 			title_label("ОЧКИ", Rect2(16, 9, 110, 22), 13, MUTED, HORIZONTAL_ALIGNMENT_LEFT)
 			hud_score = title_label("%05d" % score, Rect2(16, 30, 112, 33), 28, WHITE, HORIZONTAL_ALIGNMENT_LEFT)
 			hud_coins = title_label("◆  %02d" % coins, Rect2(121, 34, 69, 25), 17, GOLD)
 			hud_speed = title_label("%03d КМ/Ч" % int(speed * 0.72), Rect2(191, 34, 95, 25), 15, MINT)
 			action("Ⅱ", Rect2(302, 22, 42, 40), show_screen.bind(State.PAUSE))
-			title_label("◀  ВЛЕВО", Rect2(0, 598, 179, 30), 14, MUTED)
-			title_label("ВПРАВО  ▶", Rect2(181, 598, 179, 30), 14, MUTED)
+			hud_pass = title_label("ОБГОНЫ  %d" % passes, Rect2(130, 9, 146, 22), 13, MINT)
+			var pedals := ["◀", "▶", "ТОРМОЗ", "ГАЗ"]
+			for i in range(4):
+				block(Rect2(i * 90 + 2, 569, 86, 68), Color("#19293e"))
+				title_label(pedals[i], Rect2(i * 90, 569, 90, 68), 17, [WHITE, WHITE, PINK, MINT][i])
 		State.OVER:
 			card(157, 326)
 			title_label("АВАРИЯ", Rect2(30, 175, 300, 55), 42, PINK)
