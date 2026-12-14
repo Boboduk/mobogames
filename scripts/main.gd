@@ -24,7 +24,14 @@ var player_y := 465.0
 var swipes := {}
 var target_lane := Track.START
 var safe_lane := Track.START
-var gear := 0
+var pedals := {}
+var gear: int:
+	get:
+		if pedals.values().has(-1) or Input.is_action_pressed("ui_down"):
+			return -1
+		if pedals.values().has(1) or Input.is_action_pressed("ui_up"):
+			return 1
+		return 0
 var hud_gear: Label
 var hint: Label
 var player: ImageTexture
@@ -148,7 +155,6 @@ func start_race() -> void:
 	speed = 92.0
 	safe_lane = Track.START
 	target_lane = Track.START
-	gear = 0
 	next_wave = 300.0
 	road_offset = Track.LANES[target_lane]
 	steering_velocity = 0.0
@@ -168,8 +174,20 @@ func start_race() -> void:
 func change_lane(direction: int) -> void:
 	target_lane = clampi(target_lane + direction, 0, Track.LANES.size() - 1)
 
+func pedal_center(side: int) -> Vector2:
+	var x := bounds.position.x + 46 if side < 0 else bounds.end.x - 46
+	return Vector2(x, bounds.size.y * 0.82)
+
 func swipe(id: int, point: Vector2, start: bool, end: bool) -> void:
+	if pedals.has(id):
+		if end:
+			pedals.erase(id)
+		return
 	if start and point.y > 85:
+		for side in [-1, 1]:
+			if point.distance_to(pedal_center(side)) <= 43:
+				pedals[id] = side
+				return
 		swipes[id] = point
 	if not swipes.has(id):
 		return
@@ -181,8 +199,6 @@ func swipe(id: int, point: Vector2, start: bool, end: bool) -> void:
 	swipes.erase(id)
 	if absf(movement.x) > absf(movement.y):
 		change_lane(signi(int(movement.x)))
-	else:
-		gear = clampi(gear - signi(int(movement.y)), -1, 1)
 
 func _input(event: InputEvent) -> void:
 	if state != State.RACE:
@@ -190,6 +206,7 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		if event.canceled:
 			swipes.erase(event.index)
+			pedals.erase(event.index)
 		else:
 			swipe(event.index, event.position, event.pressed, not event.pressed)
 	elif event is InputEventScreenDrag:
@@ -209,10 +226,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			change_lane(-1)
 		elif event.is_action_pressed("ui_right"):
 			change_lane(1)
-		elif event.is_action_pressed("ui_up"):
-			gear = mini(1, gear + 1)
-		elif event.is_action_pressed("ui_down"):
-			gear = maxi(-1, gear - 1)
 
 func _physics_process(delta: float) -> void:
 	if state == State.RACE:
@@ -401,8 +414,15 @@ func _draw() -> void:
 		for i in range(4):
 			var color := MINT if i == target_lane else Color("#5d6882")
 			draw_rect(Rect2(129 + i * 26, bounds.end.y - 33, 22, 4), color)
+		for side in [-1, 1]:
+			var center := pedal_center(side) + Vector2(0, bounds.position.y)
+			var color := PINK if side < 0 else MINT
+			draw_circle(center, 39, Color("#0e1933ed"), true, -1, true)
+			if gear == side:
+				draw_circle(center, 38, Color(color, 0.32), true, -1, true)
+			draw_circle(center, 38, color, false, 4 if gear == side else 2, true)
 		if elapsed < 6:
-			draw_rect(Rect2(15, bounds.end.y - 109, 330, 33), Color("#111831ed"))
+			draw_rect(Rect2(104, bounds.end.y - 109, 152, 33), Color("#111831ed"))
 	else:
 		draw_rect(bounds, Color("#080c2066"))
 
@@ -507,6 +527,7 @@ func card(y: int, height: int) -> void:
 
 func show_screen(next: State) -> void:
 	swipes.clear()
+	pedals.clear()
 	state = next
 	overlay.position.y = bounds.position.y if state == State.RACE else 0.0
 	for control in overlay.get_children():
@@ -536,7 +557,10 @@ func show_screen(next: State) -> void:
 			action("Ⅱ", Rect2(302, 22, 42, 40), show_screen.bind(State.PAUSE))
 			hud_pass = title_label("ОБГОНЫ  %d" % passes, Rect2(130, 9, 146, 22), 13, MINT)
 			hud_gear = title_label("", Rect2(104, bounds.size.y - 65, 152, 25), 14)
-			hint = title_label("← →  ПОЛОСА      ↑ ↓  СКОРОСТЬ", Rect2(15, bounds.size.y - 109, 330, 33), 15)
+			for side in [-1, 1]:
+				var rect := Rect2(pedal_center(side) - Vector2(40, 18), Vector2(80, 36))
+				title_label("ТОРМОЗ" if side < 0 else "ГАЗ", rect, 14 if side < 0 else 17, PINK if side < 0 else MINT)
+			hint = title_label("←  СВАЙП  →", Rect2(104, bounds.size.y - 109, 152, 33), 15)
 		State.OVER:
 			card(157, 326)
 			title_label("АВАРИЯ", Rect2(30, 175, 300, 55), 42, PINK)

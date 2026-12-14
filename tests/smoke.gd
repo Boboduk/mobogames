@@ -23,6 +23,14 @@ func tap_button(at: Vector2) -> void:
 	release.pressed = false
 	root.push_input(release, true)
 
+func pedal(side: int, pressed: bool) -> void:
+	var touch := InputEventScreenTouch.new()
+	touch.index = 2 if side < 0 else 1
+	var size := root.get_visible_rect().size
+	touch.position = Vector2(46 if side < 0 else size.x - 46, size.y * 0.82)
+	touch.pressed = pressed
+	root.push_input(touch, true)
+
 func swipe(offset: Vector2) -> void:
 	var touch := InputEventScreenTouch.new()
 	touch.position = root.get_visible_rect().size * 0.5
@@ -56,12 +64,14 @@ func run() -> void:
 	tap_button(Vector2(160, 390))
 	check(game.state == Main.State.RACE, "Play button did not start a race")
 	swipe(Vector2(0, -80))
+	check(game.gear == 0, "Vertical swipe changed speed")
+	pedal(1, true)
 	swipe(Vector2(9, 0))
 	check(game.target_lane == 2 and game.gear == 1, "Short touch changed lane")
 	swipe(Vector2(-130, 4))
 	for frame in range(22):
 		game.update_race(1.0 / 60)
-	check(game.road_offset == Track.LANES[1] and game.speed > 92, "Single swipe did not settle")
+	check(game.road_offset == Track.LANES[1] and game.gear == 1 and game.speed > 92, "Single swipe did not settle")
 	swipe(Vector2(-80, 0))
 	swipe(Vector2(-80, 0))
 	check(game.target_lane == 0, "Left boundary")
@@ -71,6 +81,7 @@ func run() -> void:
 		game.update_race(1.0 / 60)
 	check(game.road_offset == Track.LANES[3], "Right boundary and repeated swipes")
 	tap_button(Vector2(320, 40))
+	check(game.gear == 0, "Throttle stuck on pause")
 	check(game.state == Main.State.PAUSE, "Pause button did not open")
 	tap_button(Vector2(160, 307))
 	check(game.state == Main.State.RACE, "Resume did not restore the race")
@@ -83,7 +94,7 @@ func run() -> void:
 	check(not game.objects.is_empty(), "Traffic spawn")
 	game.objects.clear()
 	game.next_wave = 100000.0
-	swipe(Vector2(0, -50))
+	pedal(1, true)
 	for frame in range(180):
 		game.update_race(1.0 / 60)
 	check(game.speed == 225, "Throttle maximum")
@@ -92,8 +103,8 @@ func run() -> void:
 		for frame in range(28):
 			game.update_race(1.0 / 60)
 	check(game.passes == 2 and game.pass_bonus == 225, "Close pass combo")
-	swipe(Vector2(0, 60))
-	swipe(Vector2(0, 60))
+	pedal(1, false)
+	pedal(-1, true)
 	for frame in range(65):
 		game.update_race(1.0 / 60)
 	check(game.speed == 75, "Braking")
@@ -140,7 +151,7 @@ func run() -> void:
 	game.next_wave = 1000000
 	game.garage.active = 3
 	game.garage.levels[3] = 3
-	swipe(Vector2(0, -50))
+	pedal(1, true)
 	var visited := {}
 	for wave in range(250):
 		var at := 215.0 * (wave + 1)
@@ -159,10 +170,9 @@ func run() -> void:
 	check(game.position.y + game.bounds.position.y == 0, "Road starts at top")
 	check(game.position.y + game.overlay.position.y == 0, "HUD pinned to top")
 	check(visited.size() == 4, "All four lanes used")
-	swipe(Vector2(0, 55))
-	swipe(Vector2(0, 55))
+	pedal(-1, true)
 	check(game.gear == -1, "Brake on tall display")
-	swipe(Vector2(0, -55))
+	pedal(-1, false)
 	check(game.gear == 0, "Cruise on tall display")
 	game.sound.music.stop()
 	game.sound.effects.stop()
