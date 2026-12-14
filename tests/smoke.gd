@@ -80,7 +80,7 @@ func run() -> void:
 	for frame in range(55):
 		game.update_race(1.0 / 60)
 	check(game.road_offset == Track.LANES[3], "Right boundary and repeated swipes")
-	tap_button(Vector2(320, 40))
+	tap_button(Vector2(320, game.hud_top + 40))
 	check(game.gear == 0, "Throttle stuck on pause")
 	check(game.state == Main.State.PAUSE, "Pause button did not open")
 	tap_button(Vector2(160, 307))
@@ -92,6 +92,13 @@ func run() -> void:
 	game.start_race()
 	game.update_race(1.0 / 60)
 	check(not game.objects.is_empty(), "Traffic spawn")
+	for lane in range(4):
+		var car := {"at": 400.0, "kind": 1, "lane": lane, "motion": Main.TRAFFIC_SPEED[lane]}
+		var before := game.object_position(car).y
+		game.distance += 50
+		var shift := game.object_position(car).y - before
+		check(shift > 60 if lane < 2 else shift < 40 and shift > 0, "Distant traffic direction")
+		game.distance -= 50
 	game.objects.clear()
 	game.next_wave = 100000.0
 	pedal(1, true)
@@ -112,7 +119,7 @@ func run() -> void:
 	game.objects.append({"at": game.distance, "lane": 2, "kind": 0, "skin": 0})
 	game.update_race(1.0 / 60)
 	check(game.coins == 1, "Coin collection")
-	game.objects.append({"at": game.distance, "lane": 2, "kind": 1, "skin": 0})
+	game.objects.append({"at": game.distance, "lane": 2, "kind": 1, "skin": 0, "motion": 0.41})
 	game.update_race(1.0 / 60.0)
 	check(game.state == Main.State.CRASH and game.particles.size() >= 58, "Crash did not trigger effects")
 	game._physics_process(0.71)
@@ -133,7 +140,7 @@ func run() -> void:
 	check(game.garage.active == 0 and game.garage.balance == 1, "Insufficient coins")
 	game.start_race()
 	game.next_wave = 100000
-	for i in range(39):
+	for i in range(Main.Garage.MODELS[1].price + Main.Garage.PRICES[0] - 1):
 		game.objects.append({"at": game.distance, "lane": 2, "kind": 0})
 		game.update_race(1.0 / 60)
 	game.open_garage()
@@ -153,13 +160,16 @@ func run() -> void:
 	game.garage.levels[3] = 3
 	pedal(1, true)
 	var visited := {}
+	var route := []
 	for wave in range(250):
-		var at := 215.0 * (wave + 1)
-		game.spawn_wave(at)
+		game.spawn_wave(Main.MIN_SPACING * (wave + 1))
+		route.append(game.safe_lane)
 		visited[game.safe_lane] = true
-		if game.target_lane != game.safe_lane:
-			swipe(Vector2(65 * signi(game.safe_lane - game.target_lane), 0))
-		while game.distance < at + 50 and game.state == Main.State.RACE:
+	for wave in range(route.size()):
+		var at := Main.MIN_SPACING * (wave + 1)
+		if game.target_lane != route[wave]:
+			swipe(Vector2(65 * signi(route[wave] - game.target_lane), 0))
+		while game.distance < at + 65 and game.state == Main.State.RACE:
 			game.update_race(1.0 / 60)
 		if game.state != Main.State.RACE:
 			check(false, "Blocked pass at wave %d" % wave)
@@ -168,7 +178,10 @@ func run() -> void:
 	await process_frame
 	check(game.bounds.size.y > 785 and game.bounds.size.x >= 359, "Tall display coverage")
 	check(game.position.y + game.bounds.position.y == 0, "Road starts at top")
-	check(game.position.y + game.overlay.position.y == 0, "HUD pinned to top")
+	check(game.hud_score.get_global_rect().position.y >= 36, "Fallback camera clearance")
+	game.hud_top = Main.header_offset(108, 2.0)
+	game.show_screen(Main.State.RACE)
+	check(game.hud_top == 59 and game.hud_pass.get_global_rect().position.y > 54, "Camera clearance")
 	check(visited.size() == 4, "All four lanes used")
 	pedal(-1, true)
 	check(game.gear == -1, "Brake on tall display")

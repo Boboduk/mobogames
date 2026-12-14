@@ -2,11 +2,11 @@ extends RefCounted
 
 const MODELS := [
 	{"name": "Mint", "price": 0, "max_speed": 225, "cruise": 145, "accel": 75, "turn": 210},
-	{"name": "Volt", "price": 30, "max_speed": 270, "cruise": 160, "accel": 105, "turn": 240},
-	{"name": "Comet", "price": 75, "max_speed": 315, "cruise": 185, "accel": 125, "turn": 230},
-	{"name": "Apex", "price": 150, "max_speed": 360, "cruise": 200, "accel": 140, "turn": 255},
+	{"name": "Volt", "price": 150, "max_speed": 270, "cruise": 160, "accel": 105, "turn": 240},
+	{"name": "Comet", "price": 400, "max_speed": 315, "cruise": 185, "accel": 125, "turn": 230},
+	{"name": "Apex", "price": 900, "max_speed": 360, "cruise": 200, "accel": 140, "turn": 255},
 ]
-const PRICES := [10, 20, 35]
+const PRICES := [50, 100, 200]
 var balance := 0
 var active := 0
 # A negative level means the car has not been purchased.

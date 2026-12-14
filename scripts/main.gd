@@ -21,6 +21,9 @@ var previews: Array[ImageTexture] = []
 var browsing := 0
 var bounds := Rect2(0, 0, 360, 640)
 var player_y := 465.0
+var hud_top := 36.0
+const TRAFFIC_SPEED := [-0.56, -0.39, 0.41, 0.30]
+const MIN_SPACING := 190.0
 var swipes := {}
 var target_lane := Track.START
 var safe_lane := Track.START
@@ -100,10 +103,19 @@ func _ready() -> void:
 	sound.settings(music_on, effects_on)
 	show_screen(State.MENU)
 
+static func header_offset(inset_pixels: float, scale_y: float) -> float:
+	return maxf(36.0, ceilf(inset_pixels / scale_y) + 5.0)
+
 func layout() -> void:
 	var size := get_viewport_rect().size
 	position = ((size - Vector2(360, 640)) * 0.5).floor()
 	bounds = Rect2(-position, size)
+	if OS.has_feature("android"):
+		var inset := DisplayServer.get_display_safe_area().position.y
+		for cutout in DisplayServer.get_display_cutouts():
+			if cutout.position.y <= inset + 8:
+				inset = maxi(inset, cutout.end.y)
+		hud_top = header_offset(inset, get_viewport().get_screen_transform().get_scale().y)
 	player_y = bounds.position.y + size.y * 0.72
 	show_screen(state)
 
@@ -183,7 +195,7 @@ func swipe(id: int, point: Vector2, start: bool, end: bool) -> void:
 		if end:
 			pedals.erase(id)
 		return
-	if start and point.y > 85:
+	if start and point.y > hud_top + 79:
 		for side in [-1, 1]:
 			if point.distance_to(pedal_center(side)) <= 43:
 				pedals[id] = side
@@ -257,9 +269,11 @@ func update_race(delta: float) -> void:
 	if combo_time == 0:
 		combo = 0
 	score = int(distance / 10.0) + coins * 25 + pass_bonus
-	while next_wave - distance < player_y - bounds.position.y + 110.0:
+	# Spawn before the slowest approaching car becomes visible.
+	var horizon: float = (player_y - bounds.position.y + 38.0) / (1.0 - TRAFFIC_SPEED.max())
+	while next_wave - distance < horizon:
 		spawn_wave(next_wave)
-		next_wave += lerpf(365, 215, density()) + rng.randf_range(0, 20)
+		next_wave += lerpf(290, MIN_SPACING, density()) + rng.randf_range(0, 12)
 	dust_time -= delta
 	if dust_time <= 0.0:
 		dust_time = 0.055
@@ -303,7 +317,7 @@ func update_race(delta: float) -> void:
 	hud_speed.text = "%03d КМ/Ч" % int(speed * 0.72)
 
 func density() -> float:
-	return clampf(elapsed / 90.0, 0.0, 1.0)
+	return clampf(elapsed / 65.0, 0.0, 1.0)
 
 func spawn_wave(at: float) -> void:
 	# Leave a corridor reachable with at most one lane change per encounter.
@@ -311,23 +325,28 @@ func spawn_wave(at: float) -> void:
 	for lane in [safe_lane - 1, safe_lane + 1]:
 		if lane >= 0 and lane < Track.LANES.size():
 			choices.append(lane)
-	if rng.randf() < 0.75:
+	if rng.randf() < lerpf(0.74, 0.94, density()):
 		safe_lane = choices[rng.randi_range(0, choices.size() - 1)]
 	var first := (safe_lane + rng.randi_range(1, 3)) % 4
 	for lane in range(Track.LANES.size()):
 		if lane == safe_lane:
 			if rng.randf() < 0.78:
 				objects.append({"at": at, "lane": lane, "kind": 0})
-		elif lane == first or rng.randf() < density() * 0.88:
-			var kind := 2 if rng.randf() < 0.10 else 1
-			var motion: float = [-0.30, -0.22, 0.24, 0.34][lane]
+		elif lane == first or rng.randf() < lerpf(0.22, 0.94, density()):
+			var kind := 2 if rng.randf() < 0.06 else 1
+			var motion: float = TRAFFIC_SPEED[lane]
 			objects.append({"at": at, "lane": lane, "kind": kind,
-				"skin": rng.randi_range(0, 2), "motion": motion if kind == 1 else 0.0})
+				"skin": rng.randi_range(0, 2), "motion": motion if kind == 1 else 0.0, "phase": rng.randf_range(0, TAU)})
 
 func object_position(object: Dictionary) -> Vector2:
 	# Anchor traffic to its crossing distance so braking cannot merge waves.
 	var ahead: float = object.at - distance
-	var relative := ahead - float(object.get("motion", 0)) * clampf(ahead, -130, 130)
+	var relative := ahead
+	if object.kind == 1:
+		# Each lane moves throughout the approach. Small independent speed
+		# variations keep vehicles staggered without closing the escape lane.
+		relative *= 1.0 - float(object.motion)
+		relative += 7.0 * sin(elapsed * 1.7 + float(object.get("phase", 0)))
 	return Vector2(Track.center(distance + relative) + Track.LANES[object.lane], player_y - relative)
 
 func finish_race() -> void:
@@ -406,10 +425,10 @@ func _draw() -> void:
 	elif state == State.CRASH and crash_time < 0.42:
 		paint_sprite(blast_sprite, Vector2(player_x, player_y), 2.7 + 7.0 * crash_time)
 	if state == State.RACE:
-		draw_rect(Rect2(bounds.position, Vector2(bounds.size.x, 79)), Color("#10162bf4"))
+		draw_rect(Rect2(bounds.position, Vector2(bounds.size.x, hud_top + 79)), Color("#10162bf4"))
 		for bar in range(24):
 			var color := MINT if bar < speed / garage.max_speed(garage.active) * 24 else Color("#374562")
-			draw_rect(Rect2(15 + bar * 11, bounds.position.y + 68, 9, 3), color)
+			draw_rect(Rect2(15 + bar * 11, bounds.position.y + hud_top + 68, 9, 3), color)
 		draw_rect(Rect2(104, bounds.end.y - 68, 152, 47), Color("#111831ec"))
 		for i in range(4):
 			var color := MINT if i == target_lane else Color("#5d6882")
@@ -550,12 +569,12 @@ func show_screen(next: State) -> void:
 		State.GARAGE:
 			draw_garage()
 		State.RACE:
-			title_label("ОЧКИ", Rect2(16, 9, 110, 22), 13, MUTED, HORIZONTAL_ALIGNMENT_LEFT)
-			hud_score = title_label("%05d" % score, Rect2(16, 30, 112, 33), 28, WHITE, HORIZONTAL_ALIGNMENT_LEFT)
-			hud_coins = title_label("◆  %02d" % coins, Rect2(121, 34, 69, 25), 17, GOLD)
-			hud_speed = title_label("%03d КМ/Ч" % int(speed * 0.72), Rect2(191, 34, 95, 25), 15, MINT)
-			action("Ⅱ", Rect2(302, 22, 42, 40), show_screen.bind(State.PAUSE))
-			hud_pass = title_label("ОБГОНЫ  %d" % passes, Rect2(130, 9, 146, 22), 13, MINT)
+			title_label("ОЧКИ", Rect2(16, hud_top + 9, 110, 22), 13, MUTED, HORIZONTAL_ALIGNMENT_LEFT)
+			hud_score = title_label("%05d" % score, Rect2(16, hud_top + 30, 112, 33), 28, WHITE, HORIZONTAL_ALIGNMENT_LEFT)
+			hud_coins = title_label("◆  %02d" % coins, Rect2(121, hud_top + 34, 69, 25), 17, GOLD)
+			hud_speed = title_label("%03d КМ/Ч" % int(speed * 0.72), Rect2(191, hud_top + 34, 95, 25), 15, MINT)
+			action("Ⅱ", Rect2(302, hud_top + 22, 42, 40), show_screen.bind(State.PAUSE))
+			hud_pass = title_label("ОБГОНЫ  %d" % passes, Rect2(130, hud_top + 9, 146, 22), 13, MINT)
 			hud_gear = title_label("", Rect2(104, bounds.size.y - 65, 152, 25), 14)
 			for side in [-1, 1]:
 				var rect := Rect2(pedal_center(side) - Vector2(40, 18), Vector2(80, 36))
