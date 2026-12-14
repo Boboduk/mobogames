@@ -23,6 +23,19 @@ func tap_button(at: Vector2) -> void:
 	release.pressed = false
 	root.push_input(release, true)
 
+func swipe(offset: Vector2) -> void:
+	var touch := InputEventScreenTouch.new()
+	touch.position = root.get_visible_rect().size * 0.5
+	touch.pressed = true
+	root.push_input(touch, true)
+	var drag := InputEventScreenDrag.new()
+	for t in [0.5, 1.0]:
+		drag.position = touch.position + offset * t
+		root.push_input(drag, true)
+	touch.position += offset
+	touch.pressed = false
+	root.push_input(touch, true)
+
 func run() -> void:
 	root.size = Vector2i(360, 640)
 	var game := Scene.instantiate() as Main
@@ -33,7 +46,7 @@ func run() -> void:
 	check(game.state == Main.State.MENU, "Main menu did not open")
 	check(game.sound.music.stream.get_length() > 4.0, "Music did not synthesize")
 
-	tap_button(Vector2(160, 517))
+	tap_button(Vector2(245, 532))
 	check(game.state == Main.State.SETTINGS, "Settings button did not open")
 	var was_enabled := game.effects_on
 	tap_button(Vector2(160, 345))
@@ -42,27 +55,21 @@ func run() -> void:
 	tap_button(Vector2(160, 423))
 	tap_button(Vector2(160, 390))
 	check(game.state == Main.State.RACE, "Play button did not start a race")
-	var touch := InputEventScreenTouch.new()
-	touch.index = 0
-	touch.position = Vector2(60, 420)
-	touch.pressed = true
-	root.push_input(touch, true)
-	var pedal := touch.duplicate() as InputEventScreenTouch
-	pedal.index = 1
-	pedal.position = Vector2(315, 410)
-	root.push_input(pedal, true)
-	var drag := InputEventScreenDrag.new()
-	drag.index = 0
-	drag.position = Vector2(98, 420)
-	root.push_input(drag, true)
-	for frame in range(12):
+	swipe(Vector2(0, -80))
+	swipe(Vector2(9, 0))
+	check(game.target_lane == 2 and game.gear == 1, "Short touch changed lane")
+	swipe(Vector2(-130, 4))
+	for frame in range(22):
 		game.update_race(1.0 / 60)
-	check(game.road_offset > 12 and game.speed > 92, "Steering and throttle together")
-	touch.pressed = false
-	pedal.pressed = false
-	root.push_input(touch, true)
-	root.push_input(pedal, true)
-	check(game.held.is_empty(), "Touch release")
+	check(game.road_offset == Track.LANES[1] and game.speed > 92, "Single swipe did not settle")
+	swipe(Vector2(-80, 0))
+	swipe(Vector2(-80, 0))
+	check(game.target_lane == 0, "Left boundary")
+	for i in range(4):
+		swipe(Vector2(90, 0))
+	for frame in range(55):
+		game.update_race(1.0 / 60)
+	check(game.road_offset == Track.LANES[3], "Right boundary and repeated swipes")
 	tap_button(Vector2(320, 40))
 	check(game.state == Main.State.PAUSE, "Pause button did not open")
 	tap_button(Vector2(160, 307))
@@ -76,27 +83,25 @@ func run() -> void:
 	check(not game.objects.is_empty(), "Traffic spawn")
 	game.objects.clear()
 	game.next_wave = 100000.0
-	game.held[1] = 3
+	swipe(Vector2(0, -50))
 	for frame in range(180):
 		game.update_race(1.0 / 60)
 	check(game.speed == 225, "Throttle maximum")
-	game.road_offset = 32
-	game.steering_velocity = 0
 	for encounter in range(2):
-		game.objects.append({"at": game.distance + 38, "lane": 1, "kind": 1, "skin": 0, "motion": 0.24})
+		game.objects.append({"at": game.distance + 38, "lane": 3, "kind": 1, "skin": 0, "motion": 0.34})
 		for frame in range(28):
 			game.update_race(1.0 / 60)
 	check(game.passes == 2 and game.pass_bonus == 225, "Close pass combo")
-	game.held[1] = 2
+	swipe(Vector2(0, 60))
+	swipe(Vector2(0, 60))
 	for frame in range(65):
 		game.update_race(1.0 / 60)
 	check(game.speed == 75, "Braking")
-	game.road_offset = 0
 	game.objects.clear()
-	game.objects.append({"at": game.distance, "lane": 1, "kind": 0, "skin": 0})
+	game.objects.append({"at": game.distance, "lane": 2, "kind": 0, "skin": 0})
 	game.update_race(1.0 / 60)
 	check(game.coins == 1, "Coin collection")
-	game.objects.append({"at": game.distance, "lane": 1, "kind": 1, "skin": 0})
+	game.objects.append({"at": game.distance, "lane": 2, "kind": 1, "skin": 0})
 	game.update_race(1.0 / 60.0)
 	check(game.state == Main.State.CRASH and game.particles.size() >= 58, "Crash did not trigger effects")
 	game._physics_process(0.71)
@@ -107,10 +112,10 @@ func run() -> void:
 	tap_button(Vector2(160, 375))
 	check(game.state == Main.State.RACE and game.coins == 0 and game.score == 0, "Retry did not reset the race")
 	game.show_screen(Main.State.MENU)
-	tap_button(Vector2(160, 459))
+	tap_button(Vector2(100, 530))
 	check(game.state == Main.State.RECORDS, "Records button did not open")
 	game.show_screen(Main.State.MENU)
-	tap_button(Vector2(160, 578))
+	tap_button(Vector2(160, 459))
 	check(game.state == Main.State.GARAGE and game.garage.balance == 1, "Garage balance")
 	tap_button(Vector2(280, 190))
 	tap_button(Vector2(170, 400))
@@ -118,7 +123,7 @@ func run() -> void:
 	game.start_race()
 	game.next_wave = 100000
 	for i in range(39):
-		game.objects.append({"at": game.distance, "lane": 1, "kind": 0})
+		game.objects.append({"at": game.distance, "lane": 2, "kind": 0})
 		game.update_race(1.0 / 60)
 	game.open_garage()
 	tap_button(Vector2(280, 190))
@@ -135,14 +140,15 @@ func run() -> void:
 	game.next_wave = 1000000
 	game.garage.active = 3
 	game.garage.levels[3] = 3
-	game.held[1] = 3
-	var target := 0.0
+	swipe(Vector2(0, -50))
+	var visited := {}
 	for wave in range(250):
 		var at := 215.0 * (wave + 1)
 		game.spawn_wave(at)
-		target = Track.LANES[game.safe_lane]
+		visited[game.safe_lane] = true
+		if game.target_lane != game.safe_lane:
+			swipe(Vector2(65 * signi(game.safe_lane - game.target_lane), 0))
 		while game.distance < at + 50 and game.state == Main.State.RACE:
-			game.stick = clampf((target - game.road_offset) / 18, -1, 1)
 			game.update_race(1.0 / 60)
 		if game.state != Main.State.RACE:
 			check(false, "Blocked pass at wave %d" % wave)
@@ -152,15 +158,17 @@ func run() -> void:
 	check(game.bounds.size.y > 785 and game.bounds.size.x >= 359, "Tall display coverage")
 	check(game.position.y + game.bounds.position.y == 0, "Road starts at top")
 	check(game.position.y + game.overlay.position.y == 0, "HUD pinned to top")
-	game.update_pad(5, game.to_global(Vector2(312, game.player_y + 47)), true)
-	check(game.held[5] == 2, "Brake on tall display")
-	game.update_pad(5, game.to_global(Vector2(312, game.player_y - 47)), true)
-	check(game.held[5] == 3, "Gas on tall display")
+	check(visited.size() == 4, "All four lanes used")
+	swipe(Vector2(0, 55))
+	swipe(Vector2(0, 55))
+	check(game.gear == -1, "Brake on tall display")
+	swipe(Vector2(0, -55))
+	check(game.gear == 0, "Cruise on tall display")
 	game.sound.music.stop()
 	game.sound.effects.stop()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(game.save_path))
 	game.queue_free()
 	await create_timer(0.20).timeout
 	await process_frame
-	print("Smoke test: menu, sound settings, steering, pause, pedals, traffic, close passes, coins, crash, records, retry, garage, 250 dense waves, tall display")
+	print("Smoke test: menu, sound settings, swipes, pause, speed modes, traffic, close passes, coins, crash, records, retry, garage, 250 dense waves, tall display")
 	quit(1 if failed else 0)

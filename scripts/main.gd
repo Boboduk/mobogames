@@ -5,11 +5,11 @@ const Pixels = preload("res://scripts/pixels.gd")
 const Sound = preload("res://scripts/sound.gd")
 const SAVE := "user://neon-racing.cfg"
 var save_path := SAVE
-const MINT := Color("#55ffe1")
+const MINT := Color("#6bf5da")
 const GOLD := Color("#ffda79")
 const WHITE := Color("#f0f3ff")
 const MUTED := Color("#a3b1cf")
-const PINK := Color("#ff699c")
+const PINK := Color("#ff795f")
 
 enum State { GARAGE, MENU, RACE, CRASH, OVER, RECORDS, SETTINGS, PAUSE }
 var state := State.MENU
@@ -21,10 +21,12 @@ var previews: Array[ImageTexture] = []
 var browsing := 0
 var bounds := Rect2(0, 0, 360, 640)
 var player_y := 465.0
-var steering_id := -2
-var steering_origin := Vector2.ZERO
-var stick := 0.0
-var safe_lane := 1
+var swipes := {}
+var target_lane := Track.START
+var safe_lane := Track.START
+var gear := 0
+var hud_gear: Label
+var hint: Label
 var player: ImageTexture
 var rivals: Array[ImageTexture] = []
 var coin_sprite: ImageTexture
@@ -39,13 +41,11 @@ var music_on := true
 var effects_on := true
 
 var distance := 0.0
-var attract_distance := 0.0
 var elapsed := 0.0
 var speed := 92.0
 var next_wave := 540.0
 var road_offset := 0.0
 var steering_velocity := 0.0
-var held := {}
 var pass_bonus := 0
 var passes := 0
 var combo := 0
@@ -64,7 +64,7 @@ func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	rng.randomize()
 	previews = [
-		Pixels.car("#55ffe1", "#22b2a7", "#206c87"),
+		Pixels.car("#6bf5da", "#22b2a7", "#206c87"),
 		Pixels.car("#ffed94", "#ffae25", "#b25128", 1),
 		Pixels.car("#bae5ff", "#439dff", "#4040aa", 2),
 		Pixels.car("#ffb8d7", "#fe407c", "#982762", 3),
@@ -146,15 +146,17 @@ func start_race() -> void:
 	distance = 0.0
 	elapsed = 0.0
 	speed = 92.0
-	safe_lane = 1
+	safe_lane = Track.START
+	target_lane = Track.START
+	gear = 0
 	next_wave = 300.0
-	road_offset = 0.0
+	road_offset = Track.LANES[target_lane]
 	steering_velocity = 0.0
 	pass_bonus = 0
 	passes = 0
 	combo = 0
 	combo_time = 0.0
-	player_x = Track.center(0.0)
+	player_x = Track.center(0.0) + road_offset
 	coins = 0
 	score = 0
 	dust_time = 0.0
@@ -163,42 +165,54 @@ func start_race() -> void:
 	particles.clear()
 	show_screen(State.RACE)
 
-func update_pad(id: int, screen: Vector2, pressed: bool) -> void:
-	var point := to_local(screen)
-	if not pressed:
-		held.erase(id)
-		if id == steering_id:
-			steering_id = -2
-			stick = 0.0
+func change_lane(direction: int) -> void:
+	target_lane = clampi(target_lane + direction, 0, Track.LANES.size() - 1)
+
+func swipe(id: int, point: Vector2, start: bool, end: bool) -> void:
+	if start and point.y > 85:
+		swipes[id] = point
+	if not swipes.has(id):
 		return
-	if id == steering_id:
-		stick = clampf((point.x - steering_origin.x) / 38.0, -1.0, 1.0)
-	elif held.has(id):
-		held[id] = 3 if point.y < player_y else 2
-	elif point.y >= bounds.position.y + 90:
-		if point.x < 180 and steering_id == -2:
-			steering_id = id
-			steering_origin = point
-		elif point.x >= 180:
-			held[id] = 3 if point.y < player_y else 2
+	var movement: Vector2 = point - swipes[id]
+	if maxf(absf(movement.x), absf(movement.y)) < 24:
+		if end:
+			swipes.erase(id)
+		return
+	swipes.erase(id)
+	if absf(movement.x) > absf(movement.y):
+		change_lane(signi(int(movement.x)))
+	else:
+		gear = clampi(gear - signi(int(movement.y)), -1, 1)
 
 func _input(event: InputEvent) -> void:
 	if state != State.RACE:
 		return
 	if event is InputEventScreenTouch:
-		update_pad(event.index, event.position, event.pressed and not event.canceled)
+		if event.canceled:
+			swipes.erase(event.index)
+		else:
+			swipe(event.index, event.position, event.pressed, not event.pressed)
 	elif event is InputEventScreenDrag:
-		update_pad(event.index, event.position, true)
+		swipe(event.index, event.position, false, false)
 	elif event.device != InputEvent.DEVICE_ID_EMULATION:
 		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-			update_pad(-1, event.position, event.pressed)
-		elif event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
-			update_pad(-1, event.position, true)
+			swipe(-1, event.position, event.pressed, not event.pressed)
+		elif event is InputEventMouseMotion:
+			swipe(-1, event.position, false, false)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		go_back()
 		get_viewport().set_input_as_handled()
+	elif state == State.RACE:
+		if event.is_action_pressed("ui_left"):
+			change_lane(-1)
+		elif event.is_action_pressed("ui_right"):
+			change_lane(1)
+		elif event.is_action_pressed("ui_up"):
+			gear = mini(1, gear + 1)
+		elif event.is_action_pressed("ui_down"):
+			gear = maxi(-1, gear - 1)
 
 func _physics_process(delta: float) -> void:
 	if state == State.RACE:
@@ -208,14 +222,12 @@ func _physics_process(delta: float) -> void:
 		crash_time += delta
 		if crash_time >= 0.7:
 			show_screen(State.OVER)
-	elif state == State.MENU:
-		attract_distance += 41.0 * delta
 	queue_redraw()
 
 func update_race(delta: float) -> void:
 	elapsed += delta
-	var gas := held.values().has(3) or Input.is_action_pressed("ui_up")
-	var brake := held.values().has(2) or Input.is_action_pressed("ui_down")
+	var gas := gear == 1
+	var brake := gear == -1
 	var model: Dictionary = Garage.MODELS[garage.active]
 	var pace: float = model.cruise
 	if brake:
@@ -224,9 +236,9 @@ func update_race(delta: float) -> void:
 		pace = garage.max_speed(garage.active)
 	speed = move_toward(speed, pace, delta * (330.0 if brake else garage.acceleration(garage.active)))
 	distance += speed * delta
-	var axis := clampf(stick + Input.get_axis("ui_left", "ui_right"), -1, 1)
-	steering_velocity = move_toward(steering_velocity, axis * model.turn, 2100.0 * delta)
-	road_offset = clampf(road_offset + steering_velocity * delta, -Track.LIMIT, Track.LIMIT)
+	var previous := road_offset
+	road_offset = move_toward(road_offset, Track.LANES[target_lane], model.turn * delta)
+	steering_velocity = (road_offset - previous) / delta
 	player_x = Track.center(distance) + road_offset
 	combo_time = maxf(0.0, combo_time - delta)
 	if combo_time == 0:
@@ -244,7 +256,7 @@ func update_race(delta: float) -> void:
 		var object := objects[i]
 		var point := object_position(object)
 		var gap := absf(point.x - player_x)
-		if object.kind == 1 and absf(point.y - player_y) < 15 and gap >= 28 and gap < 39 and speed >= 195:
+		if object.kind == 1 and absf(point.y - player_y) < 15 and gap >= 28 and gap < 56 and speed >= 195:
 			object.close = true
 		if object.kind == 1 and object.get("close", false) and point.y > player_y + 32:
 			object.close = false
@@ -269,6 +281,9 @@ func update_race(delta: float) -> void:
 				sound.play_effect(false, effects_on)
 				burst(point, 11, GOLD, 85.0, 0.38)
 				objects.remove_at(i)
+	hint.visible = elapsed < 6
+	hud_gear.text = ["ТОРМОЗ", "КРУИЗ", "ГАЗ"][gear + 1]
+	hud_gear.modulate = [PINK, WHITE, MINT][gear + 1]
 	hud_pass.text = "ОБГОН ×%d" % combo if combo > 0 else "ОБГОНЫ  %d" % passes
 	hud_score.text = "%05d" % score
 	hud_coins.text = "◆  %02d" % coins
@@ -279,17 +294,20 @@ func density() -> float:
 
 func spawn_wave(at: float) -> void:
 	# Leave a corridor reachable with at most one lane change per encounter.
-	var choices := [1] if safe_lane != 1 else [0, 2]
-	if rng.randf() < 0.7:
+	var choices := []
+	for lane in [safe_lane - 1, safe_lane + 1]:
+		if lane >= 0 and lane < Track.LANES.size():
+			choices.append(lane)
+	if rng.randf() < 0.75:
 		safe_lane = choices[rng.randi_range(0, choices.size() - 1)]
-	var first := (safe_lane + rng.randi_range(1, 2)) % 3
-	for lane in range(3):
+	var first := (safe_lane + rng.randi_range(1, 3)) % 4
+	for lane in range(Track.LANES.size()):
 		if lane == safe_lane:
 			if rng.randf() < 0.78:
 				objects.append({"at": at, "lane": lane, "kind": 0})
 		elif lane == first or rng.randf() < density() * 0.88:
 			var kind := 2 if rng.randf() < 0.10 else 1
-			var motion: float = [-0.30, 0.24, 0.34][lane]
+			var motion: float = [-0.30, -0.22, 0.24, 0.34][lane]
 			objects.append({"at": at, "lane": lane, "kind": kind,
 				"skin": rng.randi_range(0, 2), "motion": motion if kind == 1 else 0.0})
 
@@ -338,12 +356,10 @@ func paint_sprite(texture: Texture2D, point: Vector2, scale_px: float, stretch_x
 
 func _draw() -> void:
 	var racing := state in [State.RACE, State.CRASH, State.OVER, State.PAUSE]
-	Track.paint(self, distance if racing else attract_distance, bounds, player_y)
 	if not racing:
-		draw_rect(bounds, Color("#0c1022b5"))
-		if state == State.MENU:
-			paint_showcase()
+		paint_showcase()
 		return
+	Track.paint(self, distance, bounds, player_y)
 	for object in objects:
 		var point := object_position(object)
 		if point.y < bounds.position.y - 24 or point.y > bounds.end.y + 24:
@@ -370,41 +386,60 @@ func _draw() -> void:
 		draw_rect(Rect2(point + Vector2(-14, -11), Vector2(28, 32)), Color("#101426aa"))
 		draw_set_transform(point, steering_velocity / 1200.0)
 		paint_sprite(player, Vector2.ZERO, 2.5)
-		if held.values().has(2) or Input.is_action_pressed("ui_down"):
+		if gear == -1:
 			for x in [-12, 8]:
 				draw_rect(Rect2(x, 12, 4, 3), Color("#ff486d"))
 		draw_set_transform(Vector2.ZERO)
 	elif state == State.CRASH and crash_time < 0.42:
 		paint_sprite(blast_sprite, Vector2(player_x, player_y), 2.7 + 7.0 * crash_time)
 	if state == State.RACE:
-		draw_rect(Rect2(bounds.position, Vector2(bounds.size.x, 85)), Color("#0d1426dc"))
-		var center := Vector2(55, player_y + 65)
-		draw_circle(center, 46, Color("#10223cab"))
-		draw_arc(center, 45, 0, TAU, 48, Color("#9fc1ddaa"), 1.5, true)
-		draw_line(center - Vector2(34, 0), center + Vector2(34, 0), MUTED, 2)
-		draw_circle(center + Vector2(stick * 32, 0), 16, MINT, true, -1, true)
-		for pedal in [2, 3]:
-			var y := player_y + (47 if pedal == 2 else -47)
-			var color := PINK if pedal == 2 else MINT
-			draw_circle(Vector2(312, y), 38, Color("#11243ee0"))
-			draw_circle(Vector2(312, y), 37, color, false, 5 if held.values().has(pedal) else 1, true)
+		draw_rect(Rect2(bounds.position, Vector2(bounds.size.x, 79)), Color("#10162bf4"))
+		for bar in range(24):
+			var color := MINT if bar < speed / garage.max_speed(garage.active) * 24 else Color("#374562")
+			draw_rect(Rect2(15 + bar * 11, bounds.position.y + 68, 9, 3), color)
+		draw_rect(Rect2(104, bounds.end.y - 68, 152, 47), Color("#111831ec"))
+		for i in range(4):
+			var color := MINT if i == target_lane else Color("#5d6882")
+			draw_rect(Rect2(129 + i * 26, bounds.end.y - 33, 22, 4), color)
+		if elapsed < 6:
+			draw_rect(Rect2(15, bounds.end.y - 109, 330, 33), Color("#111831ed"))
+	else:
+		draw_rect(bounds, Color("#080c2066"))
 
 func paint_showcase() -> void:
-	draw_rect(Rect2(25, 167, 310, 168), Color("#0a1222"))
-	draw_rect(Rect2(31, 173, 298, 156), Color("#26324c"))
-	for y in range(177, 324, 15):
-		draw_rect(Rect2(34, y, 292, 1), Color("#303e59"))
-	for x in [57, 300]:
-		draw_rect(Rect2(x, 173, 4, 156), PINK)
-	for y in range(178, 318, 24):
-		draw_rect(Rect2(119, y, 2, 11), Color("#657297"))
-		draw_rect(Rect2(239, y, 2, 11), Color("#657297"))
-	paint_sprite(rivals[0], Vector2(90, 224), 2.4)
-	paint_sprite(rivals[1], Vector2(270, 284), 2.4)
-	paint_sprite(coin_sprite, Vector2(270, 209), 2.0)
-	paint_sprite(player, Vector2(180, 251), 5.5)
-	draw_rect(Rect2(25, 167, 18, 3), MINT)
-	draw_rect(Rect2(317, 332, 18, 3), MINT)
+	draw_rect(bounds, Color("#0c1128"))
+	var horizon := 245
+	var top := floori(bounds.position.y)
+	for y in range(top, horizon, 4):
+		var t := float(y - top) / (horizon - top)
+		var color := Color("#302361").lerp(Color("#fb557e"), t)
+		draw_rect(Rect2(bounds.position.x, y, bounds.size.x, 4), color)
+	for y in range(-65, 66, 3):
+		if y > 0 and y % 12 == 0:
+			continue
+		var radius := floorf(sqrt(65 * 65 - y * y))
+		draw_rect(Rect2(180 - radius, 200 + y, radius * 2, 3), Color("#ffdf86"))
+	for i in range(floori(bounds.position.x / 16), ceili(bounds.end.x / 16)):
+		var height := 12 + posmod(i * i * 13 + 19, 53)
+		draw_rect(Rect2(i * 16, horizon - height, 16, height), Color("#422858"))
+		for y in range(horizon - height + 5, horizon, 9):
+			draw_rect(Rect2(i * 16 + 4, y, 4, 2), Color("#e57985"))
+	for x in [18, 328]:
+		draw_set_transform(Vector2(x, 184), 0, Vector2(3, 3))
+		Track.palm(self, Vector2.ZERO, true)
+	draw_set_transform(Vector2.ZERO)
+	draw_rect(Rect2(bounds.position.x, horizon, bounds.size.x, 84), Color("#242346"))
+	for x in range(-180, 541, 38):
+		draw_line(Vector2(180 + (x - 180) * 0.36, horizon), Vector2(x, 329), Color("#633577"), 1)
+	for y in [248, 254, 265, 281, 302, 328]:
+		draw_rect(Rect2(bounds.position.x, y, bounds.size.x, 1), Color("#8f438b"))
+	if state == State.MENU:
+		draw_set_transform(Vector2(180, 242), -0.22)
+		draw_rect(Rect2(-45, -49, 98, 120), Color("#101528b9"))
+		paint_sprite(player, Vector2.ZERO, 8)
+		draw_set_transform(Vector2.ZERO)
+	else:
+		draw_rect(bounds, Color("#0b102580"))
 
 func title_label(value: String, rect: Rect2, font_size: int, color: Color = WHITE,
 		align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_CENTER) -> Label:
@@ -432,8 +467,9 @@ func button_style(background: Color, edge: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = background
 	style.border_color = edge
+	style.set_corner_radius_all(12)
 	style.set_border_width_all(1)
-	style.border_width_bottom = 3
+	style.border_width_bottom = 2
 	style.shadow_color = Color("#070c19")
 	style.shadow_size = 3
 	style.shadow_offset = Vector2(0, 3)
@@ -470,9 +506,7 @@ func card(y: int, height: int) -> void:
 	block(Rect2(24, y, 32, 2), MINT)
 
 func show_screen(next: State) -> void:
-	held.clear()
-	steering_id = -2
-	stick = 0
+	swipes.clear()
 	state = next
 	overlay.position.y = bounds.position.y if state == State.RACE else 0.0
 	for control in overlay.get_children():
@@ -480,18 +514,18 @@ func show_screen(next: State) -> void:
 		control.queue_free()
 	match state:
 		State.MENU:
-			var heading := title_label("Yodascar", Rect2(15, 58, 330, 84), 62)
+			var heading := title_label("Yodascar", Rect2(15, 24, 330, 84), 62)
 			var logo := FontVariation.new()
 			logo.base_font = ThemeDB.fallback_font
 			logo.variation_embolden = 1.05
 			logo.variation_transform = Transform2D(Vector2.RIGHT, Vector2(-0.15, 1), Vector2.ZERO)
 			heading.add_theme_font_override("font", logo)
 			title_label("%s   ·   %d монет" % [Garage.MODELS[garage.active].name, garage.balance],
-				Rect2(15, 132, 330, 26), 16, GOLD)
-			action("▶   ИГРАТЬ", Rect2(30, 360, 300, 58), start_race, true)
-			action("ТАБЛИЦА РЕКОРДОВ", Rect2(30, 435, 300, 48), show_screen.bind(State.RECORDS))
-			action("НАСТРОЙКИ ЗВУКА", Rect2(30, 495, 300, 48), show_screen.bind(State.SETTINGS))
-			action("ГАРАЖ", Rect2(30, 555, 300, 49), open_garage)
+				Rect2(15, 102, 330, 26), 16, WHITE)
+			action("ИГРАТЬ", Rect2(30, 360, 300, 58), start_race, true)
+			action("РЕКОРДЫ", Rect2(30, 508, 145, 52), show_screen.bind(State.RECORDS))
+			action("ЗВУК", Rect2(185, 508, 145, 52), show_screen.bind(State.SETTINGS))
+			action("ГАРАЖ", Rect2(30, 433, 300, 58), open_garage)
 		State.GARAGE:
 			draw_garage()
 		State.RACE:
@@ -501,10 +535,8 @@ func show_screen(next: State) -> void:
 			hud_speed = title_label("%03d КМ/Ч" % int(speed * 0.72), Rect2(191, 34, 95, 25), 15, MINT)
 			action("Ⅱ", Rect2(302, 22, 42, 40), show_screen.bind(State.PAUSE))
 			hud_pass = title_label("ОБГОНЫ  %d" % passes, Rect2(130, 9, 146, 22), 13, MINT)
-			var baseline := player_y - bounds.position.y
-			title_label("ГАЗ", Rect2(272, baseline - 65, 80, 36), 16, MINT)
-			title_label("ТОРМОЗ", Rect2(272, baseline + 29, 80, 36), 13, PINK)
-			title_label("Рулите пальцем слева", Rect2(10, bounds.size.y - 58, 340, 28), 15)
+			hud_gear = title_label("", Rect2(104, bounds.size.y - 65, 152, 25), 14)
+			hint = title_label("← →  ПОЛОСА      ↑ ↓  СКОРОСТЬ", Rect2(15, bounds.size.y - 109, 330, 33), 15)
 		State.OVER:
 			card(157, 326)
 			title_label("АВАРИЯ", Rect2(30, 175, 300, 55), 42, PINK)
@@ -561,13 +593,17 @@ func draw_garage() -> void:
 	title_label("ГАРАЖ", Rect2(30, 55, 300, 48), 32)
 	title_label("Баланс   ◆ %d" % garage.balance, Rect2(30, 105, 300, 28), 18, GOLD)
 	var preview := TextureRect.new()
+	block(Rect2(106, 142, 148, 122), Color("#242a48"))
+	for i in range(6):
+		block(Rect2(110, 150 + 19 * i, 140, 1), Color("#46446d"))
+	block(Rect2(107, 260, 146, 3), MINT)
 	preview.texture = previews[browsing]
 	preview.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	preview.position = Vector2(138, 150)
 	preview.size = Vector2(84, 105)
 	overlay.add_child(preview)
-	action("◀", Rect2(42, 170, 56, 58), change_model.bind(-1))
-	action("▶", Rect2(262, 170, 56, 58), change_model.bind(1))
+	action("←", Rect2(42, 170, 56, 58), change_model.bind(-1))
+	action("→", Rect2(262, 170, 56, 58), change_model.bind(1))
 	title_label(model.name, Rect2(32, 264, 296, 40), 28, MINT)
 	title_label("Макс. скорость   %d км/ч" % int(garage.max_speed(browsing) * 0.72),
 		Rect2(32, 310, 296, 28), 17)
