@@ -11,7 +11,7 @@ const WHITE := Color("#f0f3ff")
 const MUTED := Color("#a3b1cf")
 const PINK := Color("#ff795f")
 
-enum State { GARAGE, MENU, RACE, CRASH, OVER, RECORDS, SETTINGS, PAUSE }
+enum State { MAPS, GARAGE, MENU, RACE, CRASH, OVER, RECORDS, SETTINGS, PAUSE }
 var state := State.MENU
 var sound := Sound.new()
 var rng := RandomNumberGenerator.new()
@@ -19,6 +19,7 @@ const Garage = preload("res://scripts/garage.gd")
 var garage := Garage.new()
 var previews: Array[ImageTexture] = []
 var browsing := 0
+var route_preview := 0
 var bounds := Rect2(0, 0, 360, 640)
 var player_y := 465.0
 var hud_top := 36.0
@@ -78,11 +79,17 @@ func _ready() -> void:
 		Pixels.car("#ffed94", "#ffae25", "#b25128", 1),
 		Pixels.car("#bae5ff", "#439dff", "#4040aa", 2),
 		Pixels.car("#ffb8d7", "#fe407c", "#982762", 3),
+		Pixels.car("#ffde94", "#ee7336", "#9d3f27", 4),
+		Pixels.car("#dcff86", "#8ade32", "#417338", 5),
+		Pixels.car("#ff806d", "#e12232", "#942041", 6),
 	]
 	rivals = [
 		Pixels.car("#ff84af", "#db4078", "#8a356e"),
 		Pixels.car("#c6a9ff", "#8859e5", "#543b91"),
-		Pixels.car("#ffdd79", "#ed945a", "#a45256"),
+		Pixels.car("#ffdd79", "#ed945a", "#a45256", 2),
+		Pixels.car("#cfe1ff", "#708ab2", "#474e6e", 4),
+		Pixels.car("#fdf890", "#d4bd39", "#98651d", 5),
+		Pixels.car("#b1caff", "#4866d2", "#394698", 6),
 	]
 	coin_sprite = Pixels.sprite(Pixels.COIN, {
 		"O": "#633e4b", "H": "#fff0a5", "Y": "#fff0a5", "B": "#ffca62", "L": "#e68c50",
@@ -131,7 +138,7 @@ func go_back() -> void:
 			show_screen(State.PAUSE)
 		State.PAUSE:
 			show_screen(State.RACE)
-		State.RECORDS, State.SETTINGS, State.OVER, State.GARAGE:
+		State.RECORDS, State.SETTINGS, State.OVER, State.GARAGE, State.MAPS:
 			show_screen(State.MENU)
 
 func load_settings() -> void:
@@ -174,7 +181,7 @@ func start_race() -> void:
 	passes = 0
 	combo = 0
 	combo_time = 0.0
-	player_x = Track.center(0.0) + road_offset
+	player_x = Track.center(0.0, garage.active_map) + road_offset
 	coins = 0
 	score = 0
 	dust_time = 0.0
@@ -254,7 +261,7 @@ func update_race(delta: float) -> void:
 	var gas := gear == 1
 	var brake := gear == -1
 	var model: Dictionary = Garage.MODELS[garage.active]
-	var pace: float = model.cruise
+	var pace: float = model.cruise + 40.0 * density()
 	if brake:
 		pace = 75.0
 	elif gas:
@@ -264,7 +271,7 @@ func update_race(delta: float) -> void:
 	var previous := road_offset
 	road_offset = move_toward(road_offset, Track.LANES[target_lane], model.turn * delta)
 	steering_velocity = (road_offset - previous) / delta
-	player_x = Track.center(distance) + road_offset
+	player_x = Track.center(distance, garage.active_map) + road_offset
 	combo_time = maxf(0.0, combo_time - delta)
 	if combo_time == 0:
 		combo = 0
@@ -272,8 +279,10 @@ func update_race(delta: float) -> void:
 	# Spawn before the slowest approaching car becomes visible.
 	var horizon: float = (player_y - bounds.position.y + 38.0) / (1.0 - TRAFFIC_SPEED.max())
 	while next_wave - distance < horizon:
-		spawn_wave(next_wave)
-		next_wave += lerpf(290, MIN_SPACING, density()) + rng.randf_range(0, 12)
+		var crossing := spawn_wave(next_wave)
+		var spacing := lerpf(255, MIN_SPACING, density()) + rng.randf_range(0, 10)
+		spawn_coins(crossing + spacing * 0.5)
+		next_wave = crossing + spacing
 	dust_time -= delta
 	if dust_time <= 0.0:
 		dust_time = 0.055
@@ -317,26 +326,38 @@ func update_race(delta: float) -> void:
 	hud_speed.text = "%03d КМ/Ч" % int(speed * 0.72)
 
 func density() -> float:
-	return clampf(elapsed / 65.0, 0.0, 1.0)
+	return clampf(elapsed / 45.0, 0.0, 1.0)
 
-func spawn_wave(at: float) -> void:
-	# Leave a corridor reachable with at most one lane change per encounter.
+func spawn_coins(at: float) -> void:
+	# Pick two distinct lanes independently of the traffic corridor.
+	var first := rng.randi_range(0, 3)
+	var second := (first + rng.randi_range(1, 3)) % 4
+	for lane in [first, second]:
+		objects.append({"at": at, "lane": lane, "kind": 0})
+
+func spawn_wave(at: float) -> float:
+	var step := 1
+	if rng.randf() < density() * 0.36:
+		step = 2
+		# Allow a second swipe and the extra traversal time at top speed.
+		at += 105
 	var choices := []
-	for lane in [safe_lane - 1, safe_lane + 1]:
+	for lane in [safe_lane - step, safe_lane + step]:
 		if lane >= 0 and lane < Track.LANES.size():
 			choices.append(lane)
-	if rng.randf() < lerpf(0.74, 0.94, density()):
+	if step == 2 or rng.randf() < 0.90:
 		safe_lane = choices[rng.randi_range(0, choices.size() - 1)]
 	var first := (safe_lane + rng.randi_range(1, 3)) % 4
 	for lane in range(Track.LANES.size()):
 		if lane == safe_lane:
-			if rng.randf() < 0.78:
-				objects.append({"at": at, "lane": lane, "kind": 0})
-		elif lane == first or rng.randf() < lerpf(0.22, 0.94, density()):
+			continue
+		if lane == first or rng.randf() < lerpf(0.48, 0.97, density()):
 			var kind := 2 if rng.randf() < 0.06 else 1
 			var motion: float = TRAFFIC_SPEED[lane]
 			objects.append({"at": at, "lane": lane, "kind": kind,
-				"skin": rng.randi_range(0, 2), "motion": motion if kind == 1 else 0.0, "phase": rng.randf_range(0, TAU)})
+				"skin": rng.randi_range(0, rivals.size() - 1), "motion": motion if kind == 1 else 0.0, "phase": rng.randf_range(0, TAU)})
+
+	return at
 
 func object_position(object: Dictionary) -> Vector2:
 	# Anchor traffic to its crossing distance so braking cannot merge waves.
@@ -347,7 +368,7 @@ func object_position(object: Dictionary) -> Vector2:
 		# variations keep vehicles staggered without closing the escape lane.
 		relative *= 1.0 - float(object.motion)
 		relative += 7.0 * sin(elapsed * 1.7 + float(object.get("phase", 0)))
-	return Vector2(Track.center(distance + relative) + Track.LANES[object.lane], player_y - relative)
+	return Vector2(Track.center(distance + relative, garage.active_map) + Track.LANES[object.lane], player_y - relative)
 
 func finish_race() -> void:
 	new_record = records.is_empty() or score > records[0]
@@ -388,10 +409,13 @@ func paint_sprite(texture: Texture2D, point: Vector2, scale_px: float, stretch_x
 
 func _draw() -> void:
 	var racing := state in [State.RACE, State.CRASH, State.OVER, State.PAUSE]
+	if state == State.MAPS:
+		Track.paint(self, 0, bounds, player_y, route_preview)
+		return
 	if not racing:
 		paint_showcase()
 		return
-	Track.paint(self, distance, bounds, player_y)
+	Track.paint(self, distance, bounds, player_y, garage.active_map)
 	for object in objects:
 		var point := object_position(object)
 		if point.y < bounds.position.y - 24 or point.y > bounds.end.y + 24:
@@ -566,6 +590,9 @@ func show_screen(next: State) -> void:
 			action("РЕКОРДЫ", Rect2(30, 508, 145, 52), show_screen.bind(State.RECORDS))
 			action("ЗВУК", Rect2(185, 508, 145, 52), show_screen.bind(State.SETTINGS))
 			action("ГАРАЖ", Rect2(30, 433, 300, 58), open_garage)
+			action("КАРТЫ   ·   %s" % Garage.MAPS[garage.active_map].name, Rect2(30, 575, 300, 46), open_maps)
+		State.MAPS:
+			draw_maps()
 		State.GARAGE:
 			draw_garage()
 		State.RACE:
@@ -614,6 +641,35 @@ func show_screen(next: State) -> void:
 			action("ГЛАВНОЕ МЕНЮ", Rect2(44, 351, 272, 45), show_screen.bind(State.MENU))
 	queue_redraw()
 
+func open_maps() -> void:
+	route_preview = garage.active_map
+	show_screen(State.MAPS)
+
+func browse_map(step: int) -> void:
+	route_preview = posmod(route_preview + step, Garage.MAPS.size())
+	show_screen(State.MAPS)
+
+func choose_map() -> void:
+	if garage.select_map(route_preview):
+		save_settings()
+		show_screen(State.MENU)
+
+func draw_maps() -> void:
+	var route: Dictionary = Garage.MAPS[route_preview]
+	card(50, 106)
+	title_label(route.name, Rect2(30, 60, 300, 46), 26)
+	title_label("Баланс   ◆ %d" % garage.balance, Rect2(30, 107, 300, 34), 18, GOLD)
+	action("←", Rect2(16, 275, 56, 58), browse_map.bind(-1))
+	action("→", Rect2(288, 275, 56, 58), browse_map.bind(1))
+	card(420, 166)
+	var owned: bool = garage.unlocked[route_preview]
+	var caption := "ВЫБРАТЬ" if owned else "ОТКРЫТЬ   ◆ %d" % route.price
+	if garage.active_map == route_preview:
+		caption = "ВЫБРАНО"
+	var buy := action(caption, Rect2(42, 443, 276, 52), choose_map, true)
+	buy.disabled = garage.active_map == route_preview or (not owned and garage.balance < route.price)
+	action("НАЗАД", Rect2(42, 514, 276, 48), show_screen.bind(State.MENU))
+
 func open_garage() -> void:
 	browsing = garage.active
 	show_screen(State.GARAGE)
@@ -647,7 +703,8 @@ func draw_garage() -> void:
 	overlay.add_child(preview)
 	action("←", Rect2(42, 170, 56, 58), change_model.bind(-1))
 	action("→", Rect2(262, 170, 56, 58), change_model.bind(1))
-	title_label(model.name, Rect2(32, 264, 296, 40), 28, MINT)
+	var types := ["Хэтчбек", "Купе", "Седан", "Спорткар", "Пикап", "Багги", "Болид"]
+	title_label("%s  ·  %s" % [model.name, types[browsing]], Rect2(32, 264, 296, 40), 22, MINT)
 	title_label("Макс. скорость   %d км/ч" % int(garage.max_speed(browsing) * 0.72),
 		Rect2(32, 310, 296, 28), 17)
 	title_label("Разгон   %d км/ч за секунду" % int(garage.acceleration(browsing) * 0.72),

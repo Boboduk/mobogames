@@ -5,23 +5,42 @@ const MODELS := [
 	{"name": "Volt", "price": 150, "max_speed": 270, "cruise": 160, "accel": 105, "turn": 240},
 	{"name": "Comet", "price": 400, "max_speed": 315, "cruise": 185, "accel": 125, "turn": 230},
 	{"name": "Apex", "price": 900, "max_speed": 360, "cruise": 200, "accel": 140, "turn": 255},
+	{"name": "Bison", "price": 280, "max_speed": 285, "cruise": 170, "accel": 115, "turn": 215},
+	{"name": "Dune", "price": 580, "max_speed": 305, "cruise": 180, "accel": 150, "turn": 285},
+	{"name": "Viper", "price": 1250, "max_speed": 380, "cruise": 210, "accel": 155, "turn": 280},
 ]
+const MAPS := [
+	{"name": "Побережье", "price": 0},
+	{"name": "Красный каньон", "price": 200},
+	{"name": "Северный перевал", "price": 450},
+	{"name": "Ночной город", "price": 800},
+]
+var active_map := 0
+var unlocked := [true, false, false, false]
 const PRICES := [50, 100, 200]
 var balance := 0
 var active := 0
 # A negative level means the car has not been purchased.
-var levels := [0, -1, -1, -1]
+var levels := [0, -1, -1, -1, -1, -1, -1]
 
 func load_from(config: ConfigFile) -> void:
 	balance = maxi(0, int(config.get_value("garage", "balance", 0)))
 	for i in range(MODELS.size()):
 		var level := int(config.get_value("garage", MODELS[i].name, levels[i]))
 		levels[i] = clampi(level, 0 if i == 0 else -1, PRICES.size())
+	for i in range(1, MAPS.size()):
+		unlocked[i] = config.get_value("maps", str(i), false) == true
+	var route := int(config.get_value("maps", "active", 0))
+	if route >= 0 and route < MAPS.size() and unlocked[route]:
+		active_map = route
 	var selected := int(config.get_value("garage", "active", 0))
 	if selected >= 0 and selected < levels.size() and levels[selected] >= 0:
 		active = selected
 
 func store(config: ConfigFile) -> void:
+	config.set_value("maps", "active", active_map)
+	for i in range(1, MAPS.size()):
+		config.set_value("maps", str(i), unlocked[i])
 	config.set_value("garage", "balance", balance)
 	config.set_value("garage", "active", active)
 	for i in range(levels.size()):
@@ -49,4 +68,14 @@ func upgrade(index: int) -> bool:
 		return false
 	balance -= PRICES[level]
 	levels[index] += 1
+	return true
+
+func select_map(index: int) -> bool:
+	if not unlocked[index]:
+		var price: int = MAPS[index].price
+		if balance < price:
+			return false
+		balance -= price
+		unlocked[index] = true
+	active_map = index
 	return true

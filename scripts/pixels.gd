@@ -51,6 +51,30 @@ static func car(light: String, body: String, dark: String, model := 0) -> ImageT
 			rows[8] = ".OLCHBBHCLO."
 			rows[12] = "ORRHHHHHHRRO"
 			rows[13] = "OHHHHHHHHHHO"
+		4: # Pickup with an open cargo bed
+			rows = [
+				".OOOOOOOOOO.", ".OBBHHHHBBO.", "OOHCCCCCCHOO",
+				"OOLCCCCCCLOO", "OOLWWWWWWLOO", ".OHWWWWWWHO.",
+				".OHCCCCCCHO.", ".OHCCCCCCHO.", ".OLWWWWWWLO.",
+				"OOHOOOOOOHOO", "OOHOWWWWOHOO", "OOHOWWWWOHOO",
+				".OHOOOOOOHO.", ".ORHHHHHHRO.", ".OOOOOOOOOO.",
+			]
+		5: # Buggy with exposed wheels and roll cage
+			rows = [
+				"....OOOO....", "OO.OHHHHO.OO", "OOOHBBBBHOOO",
+				"OOOLCCCCLOOO", "...HWWWWH...", "..OHWCCWHO..",
+				"..OHWCCWHO..", "..OHCWWCHO..", "..OHWCCWHO..",
+				"OOOHWWWWHOOO", "OOOLHHHHLOOO", "OOOLCCCCLOOO",
+				"OOOROOOOROOO", "...OHHHHO...", "....OOOO....",
+			]
+		6: # Open-wheel racer
+			rows = [
+				"..OOOOOOOO..", "..OHHHHHHO..", "OO...BB...OO",
+				"OOOOCBBCOOOO", "OO..HBBH..OO", "...OHCCHO...",
+				"..OHWWWWHO..", "..OHWWWWHO..", "..OLHCCHLO..",
+				"OO.OHCCHO.OO", "OOOOCBBCOOOO", "OO..HBBH..OO",
+				".OOOOOOOOOO.", ".ORHHHHHHRO.", ".OOOOOOOOOO.",
+			]
 	return sprite(rows, {
 		"O": "#080d19", "H": light, "C": body, "L": dark,
 		"W": "#203956", "B": "#e6f7ff", "R": "#ff5277",

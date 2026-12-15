@@ -151,29 +151,64 @@ func run() -> void:
 	var restored := Main.Garage.new()
 	check(saved.load(game.save_path) == OK, "Save after purchase")
 	restored.load_from(saved)
-	check(restored.levels == [0, 1, -1, -1] and restored.active == 1 and restored.balance == 0, "Restored garage")
+	check(restored.levels == [0, 1, -1, -1, -1, -1, -1] and restored.active == 1 and restored.balance == 0, "Restored garage")
 	check(not restored.upgrade(1) and not restored.upgrade(2), "Invalid upgrade")
-	game.start_race()
-	game.elapsed = 100
-	game.next_wave = 1000000
-	game.garage.active = 3
-	game.garage.levels[3] = 3
-	pedal(1, true)
+	game.show_screen(Main.State.MENU)
+	tap_button(Vector2(160, 595))
+	tap_button(Vector2(313, 300))
+	tap_button(Vector2(160, 465))
+	check(game.state == Main.State.MAPS and not game.garage.unlocked[1], "Map price guard")
+	game.garage.balance = 200
+	game.show_screen(Main.State.MAPS)
+	tap_button(Vector2(160, 465))
+	check(game.state == Main.State.MENU and game.garage.active_map == 1, "Map selection")
+	check(saved.load(game.save_path) == OK, "Save after map unlock")
+	restored.load_from(saved)
+	check(restored.active_map == 1 and restored.balance == 0, "Restored map balance")
+	check(restored.select_map(0) and restored.select_map(1), "Free replay of purchased map")
+	var old := ConfigFile.new()
+	old.set_value("garage", "balance", 123)
+	old.set_value("garage", "Apex", 2)
+	old.set_value("garage", "active", 3)
+	var legacy := Main.Garage.new()
+	legacy.load_from(old)
+	check(legacy.balance == 123 and legacy.active == 3 and legacy.levels[3] == 2, "Old garage")
+	check(legacy.active_map == 0 and not legacy.unlocked[1], "Old map defaults")
 	var visited := {}
-	var route := []
-	for wave in range(250):
-		game.spawn_wave(Main.MIN_SPACING * (wave + 1))
-		route.append(game.safe_lane)
-		visited[game.safe_lane] = true
-	for wave in range(route.size()):
-		var at := Main.MIN_SPACING * (wave + 1)
-		if game.target_lane != route[wave]:
-			swipe(Vector2(65 * signi(route[wave] - game.target_lane), 0))
-		while game.distance < at + 65 and game.state == Main.State.RACE:
-			game.update_race(1.0 / 60)
-		if game.state != Main.State.RACE:
-			check(false, "Blocked pass at wave %d" % wave)
-			break
+	var double_changes := 0
+	var coin_lanes := {}
+	for run_id in range(28):
+		var map_id := run_id % 4
+		var model := run_id / 4
+		game.garage.active = model
+		game.garage.levels[model] = 3
+		game.garage.active_map = map_id
+		game.start_race()
+		game.elapsed = 100
+		game.next_wave = 1000000
+		pedal(1, true)
+		var route := []
+		var at := 0.0
+		for wave in range(40):
+			at = game.spawn_wave(at + Main.MIN_SPACING)
+			route.append({"at": at, "lane": game.safe_lane})
+			visited[game.safe_lane] = true
+			game.spawn_coins(at + Main.MIN_SPACING * 0.5)
+			for coin in game.objects.slice(-2):
+				check(coin.at > at + 70 and coin.kind == 0, "Coins in traffic row")
+				coin_lanes[coin.lane] = true
+		for row in route:
+			var change: int = row.lane - game.target_lane
+			if abs(change) == 2:
+				double_changes += 1
+			for i in range(abs(change)):
+				swipe(Vector2(65 * signi(change), 0))
+			while game.distance < row.at + 65 and game.state == Main.State.RACE:
+				game.update_race(1.0 / 60)
+			if game.state != Main.State.RACE:
+				check(false, "Blocked pass on map %d at %d" % [map_id, row.at])
+				break
+	check(double_changes > 30 and coin_lanes.size() == 4, "Varied maneuvers and coins")
 	root.size = Vector2i(636, 1400)
 	await process_frame
 	check(game.bounds.size.y > 785 and game.bounds.size.x >= 359, "Tall display coverage")
@@ -193,5 +228,5 @@ func run() -> void:
 	game.queue_free()
 	await create_timer(0.20).timeout
 	await process_frame
-	print("Smoke test: menu, sound settings, swipes, pause, speed modes, traffic, close passes, coins, crash, records, retry, garage, 250 dense waves, tall display")
+	print("Smoke test: menu, sound settings, swipes, pause, speed modes, traffic, close passes, coins, crash, records, retry, garage, maps, 1120 dense waves, tall display")
 	quit(1 if failed else 0)
