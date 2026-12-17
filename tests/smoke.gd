@@ -52,7 +52,7 @@ func run() -> void:
 	await process_frame
 	game.set_physics_process(false)
 	check(game.state == Main.State.MENU, "Main menu did not open")
-	check(game.sound.music.stream.get_length() > 4.0, "Music did not synthesize")
+	check(game.sound.music.stream.get_length() > 100.0 and game.sound.music.stream.loop, "Long looping soundtrack")
 
 	tap_button(Vector2(245, 532))
 	check(game.state == Main.State.SETTINGS, "Settings button did not open")
@@ -116,9 +116,13 @@ func run() -> void:
 		game.update_race(1.0 / 60)
 	check(game.speed == 75, "Braking")
 	game.objects.clear()
-	game.objects.append({"at": game.distance, "lane": 2, "kind": 0, "skin": 0})
+	game.effects_on = true
+	game.objects.append({"at": game.distance + 26, "lane": 2, "kind": 0, "skin": 0})
 	game.update_race(1.0 / 60)
-	check(game.coins == 1, "Coin collection")
+	check(game.coins == 1 and game.sound.pickup.playing, "Pickup audio on first contact")
+	game.effects_on = false
+	game.sound.settings(false, false)
+	check(not game.sound.pickup.playing, "Mute pickup")
 	game.objects.append({"at": game.distance, "lane": 2, "kind": 1, "skin": 0, "motion": 0.41})
 	game.update_race(1.0 / 60.0)
 	check(game.state == Main.State.CRASH and game.particles.size() >= 58, "Crash did not trigger effects")
@@ -223,7 +227,8 @@ func run() -> void:
 	pedal(-1, false)
 	check(game.gear == 0, "Cruise on tall display")
 	game.sound.music.stop()
-	game.sound.effects.stop()
+	game.sound.pickup.stop()
+	game.sound.impact.stop()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(game.save_path))
 	game.queue_free()
 	await create_timer(0.20).timeout

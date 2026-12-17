@@ -3,6 +3,7 @@ extends Node2D
 const Track = preload("res://scripts/track.gd")
 const Pixels = preload("res://scripts/pixels.gd")
 const Sound = preload("res://scripts/sound.gd")
+const CONTACT_DEPTH := [26.0, 30.0, 18.0] # Coin, vehicle, cone
 const SAVE := "user://neon-racing.cfg"
 var save_path := SAVE
 const MINT := Color("#6bf5da")
@@ -305,20 +306,21 @@ func update_race(delta: float) -> void:
 		if point.y > bounds.end.y + 30:
 			objects.remove_at(i)
 		elif absf(point.x - player_x) < (28.0 if object.kind == 1 else 21.0):
-			var collision_depth := 30.0 if object.kind == 1 else 18.0
+			var collision_depth: float = CONTACT_DEPTH[object.kind]
 			if absf(point.y - player_y) < collision_depth:
 				if object.kind != 0:
 					finish_race()
 					return
+				if effects_on:
+					sound.pickup.play()
 				coins += 1
 				garage.balance += 1
 				save_settings()
 				score += 25
-				sound.play_effect(false, effects_on)
 				burst(point, 11, GOLD, 85.0, 0.38)
 				objects.remove_at(i)
 	hint.visible = elapsed < 6
-	hud_gear.text = ["ТОРМОЗ", "КРУИЗ", "ГАЗ"][gear + 1]
+	hud_gear.text = ["ЗАМЕДЛИТЬ", "КРУИЗ", "ГАЗ"][gear + 1]
 	hud_gear.modulate = [PINK, WHITE, MINT][gear + 1]
 	hud_pass.text = "ОБГОН ×%d" % combo if combo > 0 else "ОБГОНЫ  %d" % passes
 	hud_score.text = "%05d" % score
@@ -382,7 +384,8 @@ func finish_race() -> void:
 	crash_time = 0.0
 	burst(Vector2(player_x, player_y), 34, PINK, 155.0, 0.65)
 	burst(Vector2(player_x, player_y), 24, GOLD, 115.0, 0.53)
-	sound.play_effect(true, effects_on)
+	if effects_on:
+		sound.impact.play()
 	show_screen(State.CRASH)
 
 func burst(point: Vector2, count: int, color: Color, strength: float, duration: float) -> void:
@@ -605,7 +608,7 @@ func show_screen(next: State) -> void:
 			hud_gear = title_label("", Rect2(104, bounds.size.y - 65, 152, 25), 14)
 			for side in [-1, 1]:
 				var rect := Rect2(pedal_center(side) - Vector2(40, 18), Vector2(80, 36))
-				title_label("ТОРМОЗ" if side < 0 else "ГАЗ", rect, 14 if side < 0 else 17, PINK if side < 0 else MINT)
+				title_label("ЗАМЕДЛИТЬ" if side < 0 else "ГАЗ", rect, 11 if side < 0 else 17, PINK if side < 0 else MINT)
 			hint = title_label("←  СВАЙП  →", Rect2(104, bounds.size.y - 109, 152, 33), 15)
 		State.OVER:
 			card(157, 326)
