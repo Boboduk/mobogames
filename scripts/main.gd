@@ -21,11 +21,16 @@ var garage := Garage.new()
 var previews: Array[ImageTexture] = []
 var browsing := 0
 var route_preview := 0
+var logo_taps := 0
+var last_logo_tap := 0
 var bounds := Rect2(0, 0, 360, 640)
 var player_y := 465.0
 var hud_top := 36.0
 const TRAFFIC_SPEED := [-0.56, -0.39, 0.41, 0.30]
-const MIN_SPACING := 190.0
+const TRAFFIC_SWAY := 7.0
+const CROSSING_MARGIN := 80.0
+const MIN_SPACING := 246.0
+const FULL_TRAFFIC_SCORE := 2200.0
 var swipes := {}
 var target_lane := Track.START
 var safe_lane := Track.START
@@ -175,7 +180,7 @@ func start_race() -> void:
 	speed = 92.0
 	safe_lane = Track.START
 	target_lane = Track.START
-	next_wave = 300.0
+	next_wave = rng.randf_range(750, 1100) if garage.active_map == Track.CASUAL else rng.randf_range(380, 560)
 	road_offset = Track.LANES[target_lane]
 	steering_velocity = 0.0
 	pass_bonus = 0
@@ -267,11 +272,22 @@ func update_race(delta: float) -> void:
 		pace = 75.0
 	elif gas:
 		pace = garage.max_speed(garage.active)
-	speed = move_toward(speed, pace, delta * (330.0 if brake else garage.acceleration(garage.active)))
+	var braking := 135.0 if Track.icy(distance, garage.active_map) else 330.0
+	speed = move_toward(speed, pace, delta * (braking if brake else garage.acceleration(garage.active)))
 	distance += speed * delta
-	var previous := road_offset
-	road_offset = move_toward(road_offset, Track.LANES[target_lane], model.turn * delta)
-	steering_velocity = (road_offset - previous) / delta
+	var on_ice := Track.icy(distance, garage.active_map)
+	var remaining: float = Track.LANES[target_lane] - road_offset
+	var turn_speed: float = signf(remaining) * model.turn
+	if on_ice:
+		# Loss of grip delays changes of direction, but a swipe still settles in one lane.
+		turn_speed = move_toward(steering_velocity, turn_speed * 0.74, 1900.0 * delta)
+	var step := turn_speed * delta
+	if is_zero_approx(remaining) or (signf(step) == signf(remaining) and absf(step) >= absf(remaining)):
+		road_offset = Track.LANES[target_lane]
+		steering_velocity = 0.0
+	else:
+		road_offset = clampf(road_offset + step, Track.LANES.front(), Track.LANES.back())
+		steering_velocity = turn_speed
 	player_x = Track.center(distance, garage.active_map) + road_offset
 	combo_time = maxf(0.0, combo_time - delta)
 	if combo_time == 0:
@@ -279,9 +295,9 @@ func update_race(delta: float) -> void:
 	score = int(distance / 10.0) + coins * 25 + pass_bonus
 	# Spawn before the slowest approaching car becomes visible.
 	var horizon: float = (player_y - bounds.position.y + 38.0) / (1.0 - TRAFFIC_SPEED.max())
-	while next_wave - distance < horizon:
+	while next_wave - distance < horizon + CROSSING_MARGIN:
 		var crossing := spawn_wave(next_wave)
-		var spacing := lerpf(255, MIN_SPACING, density()) + rng.randf_range(0, 10)
+		var spacing := traffic_spacing()
 		spawn_coins(crossing + spacing * 0.5)
 		next_wave = crossing + spacing
 	dust_time -= delta
@@ -319,7 +335,10 @@ func update_race(delta: float) -> void:
 				score += 25
 				burst(point, 11, GOLD, 85.0, 0.38)
 				objects.remove_at(i)
-	hint.visible = elapsed < 6
+	var ice_ahead := Track.icy(distance + 260.0, garage.active_map)
+	hint.visible = on_ice or ice_ahead or elapsed < 6
+	hint.text = "ЛЁД" if on_ice else ("ВПЕРЕДИ ЛЁД" if ice_ahead else "←  СВАЙП  →")
+	hint.modulate = Color("#84eaff") if on_ice or ice_ahead else WHITE
 	hud_gear.text = ["ЗАМЕДЛИТЬ", "КРУИЗ", "ГАЗ"][gear + 1]
 	hud_gear.modulate = [PINK, WHITE, MINT][gear + 1]
 	hud_pass.text = "ОБГОН ×%d" % combo if combo > 0 else "ОБГОНЫ  %d" % passes
@@ -328,7 +347,15 @@ func update_race(delta: float) -> void:
 	hud_speed.text = "%03d КМ/Ч" % int(speed * 0.72)
 
 func density() -> float:
-	return clampf(elapsed / 45.0, 0.0, 1.0)
+	if garage.active_map == Track.CASUAL:
+		return 0.0
+	return clampf(score / FULL_TRAFFIC_SCORE, 0.0, 1.0)
+
+func traffic_spacing() -> float:
+	if garage.active_map == Track.CASUAL:
+		return rng.randf_range(1100, 1700)
+	var level := density()
+	return rng.randf_range(lerpf(390, MIN_SPACING, level), lerpf(610, 325, level))
 
 func spawn_coins(at: float) -> void:
 	# Pick two distinct lanes independently of the traffic corridor.
@@ -338,27 +365,31 @@ func spawn_coins(at: float) -> void:
 		objects.append({"at": at, "lane": lane, "kind": 0})
 
 func spawn_wave(at: float) -> float:
-	var step := 1
-	if rng.randf() < density() * 0.36:
-		step = 2
-		# Allow a second swipe and the extra traversal time at top speed.
+	var level := density()
+	var step := 2 if rng.randf() < level * 0.36 else 1
+	# Keep a reachable corridor through the traffic. Allow for a second
+	# swipe and for reduced grip anywhere in the maneuver.
+	if step == 2:
 		at += 105
+	if Track.icy(at, garage.active_map) or Track.icy(at - 180, garage.active_map) or Track.icy(at - 360, garage.active_map):
+		at += 65 * step
 	var choices := []
 	for lane in [safe_lane - step, safe_lane + step]:
 		if lane >= 0 and lane < Track.LANES.size():
 			choices.append(lane)
-	if step == 2 or rng.randf() < 0.90:
+	if step == 2 or rng.randf() < lerpf(0.65, 0.94, level):
 		safe_lane = choices[rng.randi_range(0, choices.size() - 1)]
 	var first := (safe_lane + rng.randi_range(1, 3)) % 4
 	for lane in range(Track.LANES.size()):
-		if lane == safe_lane:
+		if lane == safe_lane or (lane != first and rng.randf() >= level * 0.93):
 			continue
-		if lane == first or rng.randf() < lerpf(0.48, 0.97, density()):
-			var kind := 2 if rng.randf() < 0.06 else 1
-			var motion: float = TRAFFIC_SPEED[lane]
-			objects.append({"at": at, "lane": lane, "kind": kind,
-				"skin": rng.randi_range(0, rivals.size() - 1), "motion": motion if kind == 1 else 0.0, "phase": rng.randf_range(0, TAU)})
-
+		var kind := 2 if lane != first and rng.randf() < 0.1 else 1
+		var motion: float = TRAFFIC_SPEED[lane] if kind == 1 else 0.0
+		# Stagger crossings independently, keeping the complete hitbox and
+		# vehicle sway inside the reserved window on either side of 'at'.
+		var jitter: float = CROSSING_MARGIN - (CONTACT_DEPTH[kind] + TRAFFIC_SWAY) / (1.0 - motion)
+		objects.append({"at": at + rng.randf_range(-jitter, jitter), "lane": lane, "kind": kind,
+			"skin": rng.randi_range(0, rivals.size() - 1), "motion": motion, "phase": rng.randf_range(0, TAU)})
 	return at
 
 func object_position(object: Dictionary) -> Vector2:
@@ -369,7 +400,7 @@ func object_position(object: Dictionary) -> Vector2:
 		# Each lane moves throughout the approach. Small independent speed
 		# variations keep vehicles staggered without closing the escape lane.
 		relative *= 1.0 - float(object.motion)
-		relative += 7.0 * sin(elapsed * 1.7 + float(object.get("phase", 0)))
+		relative += TRAFFIC_SWAY * sin(elapsed * 1.7 + float(object.get("phase", 0)))
 	return Vector2(Track.center(distance + relative, garage.active_map) + Track.LANES[object.lane], player_y - relative)
 
 func finish_race() -> void:
@@ -413,7 +444,7 @@ func paint_sprite(texture: Texture2D, point: Vector2, scale_px: float, stretch_x
 func _draw() -> void:
 	var racing := state in [State.RACE, State.CRASH, State.OVER, State.PAUSE]
 	if state == State.MAPS:
-		Track.paint(self, 0, bounds, player_y, route_preview)
+		Track.paint(self, 590 if route_preview == Track.WINTER else 0, bounds, player_y, route_preview)
 		return
 	if not racing:
 		paint_showcase()
@@ -467,7 +498,7 @@ func _draw() -> void:
 			if gear == side:
 				draw_circle(center, 38, Color(color, 0.32), true, -1, true)
 			draw_circle(center, 38, color, false, 4 if gear == side else 2, true)
-		if elapsed < 6:
+		if hint.visible:
 			draw_rect(Rect2(104, bounds.end.y - 109, 152, 33), Color("#111831ed"))
 	else:
 		draw_rect(bounds, Color("#080c2066"))
@@ -587,6 +618,8 @@ func show_screen(next: State) -> void:
 			logo.variation_embolden = 1.05
 			logo.variation_transform = Transform2D(Vector2.RIGHT, Vector2(-0.15, 1), Vector2.ZERO)
 			heading.add_theme_font_override("font", logo)
+			heading.mouse_filter = Control.MOUSE_FILTER_STOP
+			heading.gui_input.connect(logo_input)
 			title_label("%s   ·   %d монет" % [Garage.MODELS[garage.active].name, garage.balance],
 				Rect2(15, 102, 330, 26), 16, WHITE)
 			action("ИГРАТЬ", Rect2(30, 360, 300, 58), start_race, true)
@@ -644,12 +677,26 @@ func show_screen(next: State) -> void:
 			action("ГЛАВНОЕ МЕНЮ", Rect2(44, 351, 272, 45), show_screen.bind(State.MENU))
 	queue_redraw()
 
+func logo_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+		return
+	var now := Time.get_ticks_msec()
+	logo_taps = logo_taps + 1 if now - last_logo_tap < 1000 else 1
+	last_logo_tap = now
+	if logo_taps == 5:
+		logo_taps = 0
+		garage.unlocked[Track.CASUAL] = true
+		save_settings()
+		route_preview = Track.CASUAL
+		show_screen(State.MAPS)
+
 func open_maps() -> void:
 	route_preview = garage.active_map
 	show_screen(State.MAPS)
 
 func browse_map(step: int) -> void:
-	route_preview = posmod(route_preview + step, Garage.MAPS.size())
+	var count := Garage.MAPS.size() if garage.unlocked[Track.CASUAL] else Track.CASUAL
+	route_preview = posmod(route_preview + step, count)
 	show_screen(State.MAPS)
 
 func choose_map() -> void:

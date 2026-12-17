@@ -178,6 +178,75 @@ func run() -> void:
 	legacy.load_from(old)
 	check(legacy.balance == 123 and legacy.active == 3 and legacy.levels[3] == 2, "Old garage")
 	check(legacy.active_map == 0 and not legacy.unlocked[1], "Old map defaults")
+	check(not legacy.select_map(Track.CASUAL), "Hidden map should require developer shortcut")
+	game.open_maps()
+	game.browse_map(-1)
+	game.browse_map(-1)
+	check(game.route_preview == 3, "Hidden map visible before unlock")
+	game.show_screen(Main.State.MENU)
+	for i in range(4):
+		tap_button(Vector2(160, 62))
+	check(game.state == Main.State.MENU, "Early developer unlock")
+	tap_button(Vector2(160, 62))
+	check(game.state == Main.State.MAPS and game.route_preview == Track.CASUAL, "Developer map shortcut")
+	tap_button(Vector2(160, 465))
+	check(saved.load(game.save_path) == OK, "Save after developer shortcut")
+	restored.load_from(saved)
+	check(restored.active_map == Track.CASUAL and restored.balance == 0, "Developer map persistence")
+	game.start_race()
+	game.score = 99999
+	for i in range(80):
+		game.spawn_wave(1000)
+		check(game.traffic_spacing() >= 1100, "Casual map traffic too frequent")
+	check(game.objects.size() == 80 and game.objects.all(func(o): return o.kind == 1), "Casual traffic")
+
+	game.garage.active_map = 0
+	game.start_race()
+	game.elapsed = 500
+	check(game.density() == 0, "Traffic ramped with time")
+	var counts := []
+	var gaps := []
+	for points in [0, 1100, 2200]:
+		game.score = points
+		game.objects.clear()
+		var total := 0.0
+		var offsets := {}
+		for i in range(100):
+			var crossing := game.spawn_wave(1000)
+			offsets[roundi(game.objects.back().at - crossing)] = true
+			total += game.traffic_spacing()
+		check(offsets.size() > 15, "Predictable crossing positions")
+		counts.append(game.objects.size())
+		gaps.append(total / 100.0)
+	check(counts[0] == 100 and counts[1] > 155 and counts[1] < 235 and counts[2] > 260, "Traffic count by score")
+	check(gaps[0] > gaps[1] and gaps[1] > gaps[2], "Traffic spacing by score")
+	print("100 groups at 0/1100/2200 points: ", counts, " vehicles and cones. Average gaps: ", gaps)
+
+	for map_id in range(Main.Garage.MAPS.size()):
+		check(Track.icy(800, map_id) == (map_id == Track.WINTER), "Ice outside winter map")
+	game.garage.active_map = Track.WINTER
+	game.start_race()
+	game.next_wave = 100000
+	game.distance = 600
+	game.update_race(1.0 / 60)
+	check(game.hint.text == "ВПЕРЕДИ ЛЁД", "Ice warning")
+	game.distance = 800
+	game.speed = 220
+	pedal(-1, true)
+	swipe(Vector2(-80, 0))
+	for frame in range(14):
+		game.update_race(1.0 / 60)
+	check(game.hint.text == "ЛЁД" and game.speed > 180 and game.road_offset > Track.LANES[1], "Reduced traction on ice")
+	for frame in range(20):
+		game.update_race(1.0 / 60)
+	check(game.road_offset == Track.LANES[1], "Swipe did not settle on ice")
+	game.distance = 1150
+	game.speed = 220
+	swipe(Vector2(80, 0))
+	for frame in range(14):
+		game.update_race(1.0 / 60)
+	check(game.speed < 150 and game.road_offset == Track.LANES[2], "Dry traction after ice")
+	pedal(-1, false)
 	var visited := {}
 	var double_changes := 0
 	var coin_lanes := {}
@@ -188,7 +257,7 @@ func run() -> void:
 		game.garage.levels[model] = 3
 		game.garage.active_map = map_id
 		game.start_race()
-		game.elapsed = 100
+		game.score = 4000
 		game.next_wave = 1000000
 		pedal(1, true)
 		var route := []
@@ -207,7 +276,7 @@ func run() -> void:
 				double_changes += 1
 			for i in range(abs(change)):
 				swipe(Vector2(65 * signi(change), 0))
-			while game.distance < row.at + 65 and game.state == Main.State.RACE:
+			while game.distance < row.at + Main.CROSSING_MARGIN and game.state == Main.State.RACE:
 				game.update_race(1.0 / 60)
 			if game.state != Main.State.RACE:
 				check(false, "Blocked pass on map %d at %d" % [map_id, row.at])
@@ -233,5 +302,5 @@ func run() -> void:
 	game.queue_free()
 	await create_timer(0.20).timeout
 	await process_frame
-	print("Smoke test: menu, sound settings, swipes, pause, speed modes, traffic, close passes, coins, crash, records, retry, garage, maps, 1120 dense waves, tall display")
+	print("Smoke test: menu, sound settings, swipes, pause, speed modes, traffic, close passes, coins, crash, records, retry, garage, developer map, winter grip, score density, 1120 dense waves, tall display")
 	quit(1 if failed else 0)

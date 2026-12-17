@@ -14,9 +14,10 @@ const MAPS := [
 	{"name": "Красный каньон", "price": 200},
 	{"name": "Северный перевал", "price": 450},
 	{"name": "Ночной город", "price": 800},
+	{"name": "Казуальный", "price": 0},
 ]
 var active_map := 0
-var unlocked := [true, false, false, false]
+var unlocked := [true, false, false, false, false]
 const PRICES := [50, 100, 200]
 var balance := 0
 var active := 0
@@ -73,7 +74,7 @@ func upgrade(index: int) -> bool:
 func select_map(index: int) -> bool:
 	if not unlocked[index]:
 		var price: int = MAPS[index].price
-		if balance < price:
+		if price == 0 or balance < price:
 			return false
 		balance -= price
 		unlocked[index] = true
