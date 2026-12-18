@@ -79,3 +79,20 @@ static func car(light: String, body: String, dark: String, model := 0) -> ImageT
 		"O": "#080d19", "H": light, "C": body, "L": dark,
 		"W": "#203956", "B": "#e6f7ff", "R": "#ff5277",
 	})
+
+# Box truck with a ribbed trailer, side lights and two rear axles.
+const TRUCK := [
+	".OOOOOOOOOO.", ".OBBHHHHBBO.", ".OHCCCCCCHO.", "OOHWWWWWWHOO",
+	"OOHWWWWWWHOO", ".OHCCCCCCHO.", ".OHLLLLLLHO.", ".OOOOOOOOOO.",
+	"ODDDDDDDDDDO", "ODSSSSSSSSDO", "ODSLSSSSLSKO", "ODSLSSSSLSKO",
+	"ODSSSSSSSSKO", "ODKKKKKKKKKO", "ODSSSSSSSSKO", "ODSLSSSSLSKO",
+	"ODSLSSSSLSKO", "ODSSSSSSSSKO", "ODKKKKKKKKKO", "ODSSSSSSSSKO",
+	"ODSLSSSSLSKO", "ODSLSSSSLSKO", "ODSSSSSSSSKO", "ODKKKKKKKKKO",
+	"ORRBBBBBBRRO", ".OOOOOOOOOO.",
+]
+
+static func truck(cab: String, cargo: String, shade: String) -> ImageTexture:
+	return sprite(TRUCK, {
+		"O": "#080d19", "B": "#fff6b8", "W": "#183357", "R": "#ff375d",
+		"H": "#fff4d8", "L": shade, "C": cab, "S": cargo, "D": "#ddf7ff", "K": shade,
+	})

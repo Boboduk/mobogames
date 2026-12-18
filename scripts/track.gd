@@ -4,7 +4,7 @@ const LANES := [-78.0, -26.0, 26.0, 78.0]
 const WIDTH := 208.0
 const START := 2
 const WINTER := 2
-const CASUAL := 4
+const CASUAL := preload("res://scripts/garage.gd").CASUAL
 
 # Distance drives the surface, the warning and traction, including after a pause.
 static func icy(world: float, route: int) -> bool:

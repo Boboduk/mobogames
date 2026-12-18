@@ -16,6 +16,7 @@ const MAPS := [
 	{"name": "Ночной город", "price": 800},
 	{"name": "Казуальный", "price": 0},
 ]
+const CASUAL := 4
 var active_map := 0
 var unlocked := [true, false, false, false, false]
 const PRICES := [50, 100, 200]
@@ -24,12 +25,18 @@ var active := 0
 # A negative level means the car has not been purchased.
 var levels := [0, -1, -1, -1, -1, -1, -1]
 
+func unlock_all() -> void:
+	levels.fill(PRICES.size())
+	unlocked.fill(true)
+
 func load_from(config: ConfigFile) -> void:
+	# The old logo shortcut saved map 4. It now belongs to the temporary profile.
+	unlocked[CASUAL] = false
 	balance = maxi(0, int(config.get_value("garage", "balance", 0)))
 	for i in range(MODELS.size()):
 		var level := int(config.get_value("garage", MODELS[i].name, levels[i]))
 		levels[i] = clampi(level, 0 if i == 0 else -1, PRICES.size())
-	for i in range(1, MAPS.size()):
+	for i in range(1, CASUAL):
 		unlocked[i] = config.get_value("maps", str(i), false) == true
 	var route := int(config.get_value("maps", "active", 0))
 	if route >= 0 and route < MAPS.size() and unlocked[route]:
@@ -40,7 +47,7 @@ func load_from(config: ConfigFile) -> void:
 
 func store(config: ConfigFile) -> void:
 	config.set_value("maps", "active", active_map)
-	for i in range(1, MAPS.size()):
+	for i in range(1, CASUAL):
 		config.set_value("maps", str(i), unlocked[i])
 	config.set_value("garage", "balance", balance)
 	config.set_value("garage", "active", active)

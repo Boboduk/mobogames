@@ -3,7 +3,8 @@ extends Node2D
 const Track = preload("res://scripts/track.gd")
 const Pixels = preload("res://scripts/pixels.gd")
 const Sound = preload("res://scripts/sound.gd")
-const CONTACT_DEPTH := [26.0, 30.0, 18.0] # Coin, vehicle, cone
+enum Kind { COIN, CAR, CONE, TRUCK }
+const CONTACT_DEPTH := [26.0, 30.0, 18.0, 46.0]
 const SAVE := "user://neon-racing.cfg"
 var save_path := SAVE
 const MINT := Color("#6bf5da")
@@ -12,7 +13,7 @@ const WHITE := Color("#f0f3ff")
 const MUTED := Color("#a3b1cf")
 const PINK := Color("#ff795f")
 
-enum State { MAPS, GARAGE, MENU, RACE, CRASH, OVER, RECORDS, SETTINGS, PAUSE }
+enum State { MAPS, GARAGE, MENU, RACE, CRASH, OVER, RECORDS, SETTINGS, PAUSE, LOGIN }
 var state := State.MENU
 var sound := Sound.new()
 var rng := RandomNumberGenerator.new()
@@ -21,6 +22,10 @@ var garage := Garage.new()
 var previews: Array[ImageTexture] = []
 var browsing := 0
 var route_preview := 0
+const PASSWORD_HASH := "79b74d4f4ed30f9b40b1615b2bc307e52e4466ef21347ef876682721c84c0b17"
+var developer := false
+var password: LineEdit
+var login_message: Label
 var logo_taps := 0
 var last_logo_tap := 0
 var bounds := Rect2(0, 0, 360, 640)
@@ -28,8 +33,8 @@ var player_y := 465.0
 var hud_top := 36.0
 const TRAFFIC_SPEED := [-0.56, -0.39, 0.41, 0.30]
 const TRAFFIC_SWAY := 7.0
-const CROSSING_MARGIN := 80.0
-const MIN_SPACING := 246.0
+const CROSSING_MARGIN := 94.0
+const MIN_SPACING := 290.0
 const FULL_TRAFFIC_SCORE := 2200.0
 var swipes := {}
 var target_lane := Track.START
@@ -46,10 +51,12 @@ var hud_gear: Label
 var hint: Label
 var player: ImageTexture
 var rivals: Array[ImageTexture] = []
+var trucks: Array[ImageTexture] = []
 var coin_sprite: ImageTexture
 var cone_sprite: ImageTexture
 var blast_sprite: ImageTexture
 var overlay := Control.new()
+var score_label: Label
 var hud_score: Label
 var hud_coins: Label
 var hud_speed: Label
@@ -63,6 +70,7 @@ var speed := 92.0
 var next_wave := 540.0
 var road_offset := 0.0
 var steering_velocity := 0.0
+var oncoming_distance := 0.0
 var pass_bonus := 0
 var passes := 0
 var combo := 0
@@ -96,6 +104,11 @@ func _ready() -> void:
 		Pixels.car("#cfe1ff", "#708ab2", "#474e6e", 4),
 		Pixels.car("#fdf890", "#d4bd39", "#98651d", 5),
 		Pixels.car("#b1caff", "#4866d2", "#394698", 6),
+	]
+	trucks = [
+		Pixels.truck("#e73a50", "#a9c1db", "#5e7b9d"),
+		Pixels.truck("#3576ec", "#ffc655", "#cc642b"),
+		Pixels.truck("#ffac1e", "#69dece", "#217389"),
 	]
 	coin_sprite = Pixels.sprite(Pixels.COIN, {
 		"O": "#633e4b", "H": "#fff0a5", "Y": "#fff0a5", "B": "#ffca62", "L": "#e68c50",
@@ -144,10 +157,12 @@ func go_back() -> void:
 			show_screen(State.PAUSE)
 		State.PAUSE:
 			show_screen(State.RACE)
-		State.RECORDS, State.SETTINGS, State.OVER, State.GARAGE, State.MAPS:
+		State.RECORDS, State.SETTINGS, State.OVER, State.GARAGE, State.MAPS, State.LOGIN:
 			show_screen(State.MENU)
 
 func load_settings() -> void:
+	music_on = true
+	effects_on = true
 	var save := ConfigFile.new()
 	if save.load(save_path) != OK:
 		return
@@ -165,6 +180,8 @@ func load_settings() -> void:
 		records.resize(5)
 
 func save_settings() -> void:
+	if developer:
+		return
 	var save := ConfigFile.new()
 	garage.store(save)
 	save.set_value("sound", "music", music_on)
@@ -183,6 +200,7 @@ func start_race() -> void:
 	next_wave = rng.randf_range(750, 1100) if garage.active_map == Track.CASUAL else rng.randf_range(380, 560)
 	road_offset = Track.LANES[target_lane]
 	steering_velocity = 0.0
+	oncoming_distance = 0.0
 	pass_bonus = 0
 	passes = 0
 	combo = 0
@@ -193,6 +211,7 @@ func start_race() -> void:
 	dust_time = 0.0
 	new_record = false
 	objects.clear()
+	spawn_coins(0.0, next_wave)
 	particles.clear()
 	show_screen(State.RACE)
 
@@ -272,15 +291,17 @@ func update_race(delta: float) -> void:
 		pace = 75.0
 	elif gas:
 		pace = garage.max_speed(garage.active)
-	var braking := 135.0 if Track.icy(distance, garage.active_map) else 330.0
-	speed = move_toward(speed, pace, delta * (braking if brake else garage.acceleration(garage.active)))
+	var rate := 330.0 if brake else garage.acceleration(garage.active)
+	if Track.icy(distance, garage.active_map) and speed > pace:
+		rate = minf(rate, 84.0 if brake else 48.0)
+	speed = move_toward(speed, pace, delta * rate)
 	distance += speed * delta
 	var on_ice := Track.icy(distance, garage.active_map)
 	var remaining: float = Track.LANES[target_lane] - road_offset
 	var turn_speed: float = signf(remaining) * model.turn
 	if on_ice:
 		# Loss of grip delays changes of direction, but a swipe still settles in one lane.
-		turn_speed = move_toward(steering_velocity, turn_speed * 0.74, 1900.0 * delta)
+		turn_speed = move_toward(steering_velocity, turn_speed * 0.53, 950.0 * delta)
 	var step := turn_speed * delta
 	if is_zero_approx(remaining) or (signf(step) == signf(remaining) and absf(step) >= absf(remaining)):
 		road_offset = Track.LANES[target_lane]
@@ -292,13 +313,18 @@ func update_race(delta: float) -> void:
 	combo_time = maxf(0.0, combo_time - delta)
 	if combo_time == 0:
 		combo = 0
-	score = int(distance / 10.0) + coins * 25 + pass_bonus
+	var oncoming := road_offset < 0
+	if oncoming:
+		oncoming_distance += speed * delta
+	score_label.text = "ВСТРЕЧКА ×2" if oncoming else "ОЧКИ"
+	score_label.modulate = GOLD if oncoming else MUTED
+	score = int((distance + oncoming_distance) / 10.0) + coins * 25 + pass_bonus
 	# Spawn before the slowest approaching car becomes visible.
 	var horizon: float = (player_y - bounds.position.y + 38.0) / (1.0 - TRAFFIC_SPEED.max())
 	while next_wave - distance < horizon + CROSSING_MARGIN:
 		var crossing := spawn_wave(next_wave)
 		var spacing := traffic_spacing()
-		spawn_coins(crossing + spacing * 0.5)
+		spawn_coins(crossing, spacing)
 		next_wave = crossing + spacing
 	dust_time -= delta
 	if dust_time <= 0.0:
@@ -309,9 +335,11 @@ func update_race(delta: float) -> void:
 		var object := objects[i]
 		var point := object_position(object)
 		var gap := absf(point.x - player_x)
-		if object.kind == 1 and absf(point.y - player_y) < 15 and gap >= 28 and gap < 56 and speed >= 195:
+		var vehicle: bool = object.kind in [Kind.CAR, Kind.TRUCK]
+		var collision_depth: float = CONTACT_DEPTH[object.kind]
+		if vehicle and absf(point.y - player_y) < 15 and gap >= 28 and gap < 56 and speed >= 195:
 			object.close = true
-		if object.kind == 1 and object.get("close", false) and point.y > player_y + 32:
+		if vehicle and object.get("close", false) and point.y > player_y + collision_depth + 2:
 			object.close = false
 			combo = mini(combo + 1, 5)
 			combo_time = 4.0
@@ -319,12 +347,11 @@ func update_race(delta: float) -> void:
 			pass_bonus += 75 * combo
 			score += 75 * combo
 			burst(point, 8, MINT, 55, 0.32)
-		if point.y > bounds.end.y + 30:
+		if point.y > bounds.end.y + 36:
 			objects.remove_at(i)
-		elif absf(point.x - player_x) < (28.0 if object.kind == 1 else 21.0):
-			var collision_depth: float = CONTACT_DEPTH[object.kind]
+		elif gap < (28.0 if vehicle else 21.0):
 			if absf(point.y - player_y) < collision_depth:
-				if object.kind != 0:
+				if object.kind != Kind.COIN:
 					finish_race()
 					return
 				if effects_on:
@@ -355,48 +382,93 @@ func traffic_spacing() -> float:
 	if garage.active_map == Track.CASUAL:
 		return rng.randf_range(1100, 1700)
 	var level := density()
-	return rng.randf_range(lerpf(390, MIN_SPACING, level), lerpf(610, 325, level))
+	return rng.randf_range(lerpf(390, MIN_SPACING, level), lerpf(610, 375, level))
 
-func spawn_coins(at: float) -> void:
-	# Pick two distinct lanes independently of the traffic corridor.
-	var first := rng.randi_range(0, 3)
-	var second := (first + rng.randi_range(1, 3)) % 4
-	for lane in [first, second]:
-		objects.append({"at": at, "lane": lane, "kind": 0})
+func spawn_coins(crossing: float, spacing: float) -> void:
+	# Two independent lanes of short coin trails, outside both collision windows.
+	var clusters := maxi(1, floori(spacing / 450))
+	for index in range(clusters):
+		var mid := crossing + (index + 0.5) * spacing / clusters
+		var first := rng.randi_range(0, 3)
+		var second := (first + rng.randi_range(1, 3)) % 4
+		for lane in [first, second]:
+			var count := 3 if spacing / clusters >= 360 and rng.randf() < 0.65 else 2
+			for i in range(count):
+				var at := mid + (i - (count - 1) * 0.5) * 48.0
+				objects.append({"at": at, "lane": lane, "kind": Kind.COIN})
+
+func lane_clear(lane: int, at: float, motion: float) -> bool:
+	# Check both ends of the interval when the old and new vehicles can be
+	# visible together. Their projected separation is linear apart from sway.
+	for i in range(objects.size() - 1, -1, -1):
+		var old := objects[i]
+		if old.kind == Kind.COIN or old.lane != lane:
+			continue
+		var old_rate: float = 1.0 - old.motion
+		var rate := 1.0 - motion
+		var enter := at - (player_y - bounds.position.y + 42.0) / rate
+		var leave: float = old.at + (bounds.end.y - player_y + 42.0) / old_rate
+		if enter > leave:
+			return true
+		var closest := enter if old_rate > rate else leave
+		var gap: float = (at - closest) * rate - (old.at - closest) * old_rate
+		return gap >= 64.0 + 2.0 * TRAFFIC_SWAY
+	return true
 
 func spawn_wave(at: float) -> float:
 	var level := density()
-	var step := 2 if rng.randf() < level * 0.36 else 1
-	# Keep a reachable corridor through the traffic. Allow for a second
-	# swipe and for reduced grip anywhere in the maneuver.
+	var step := 2 if rng.randf() < level * 0.32 else 1
+	# Reserve space to cross the road between two traffic groups.
 	if step == 2:
-		at += 105
+		at += 110
 	if Track.icy(at, garage.active_map) or Track.icy(at - 180, garage.active_map) or Track.icy(at - 360, garage.active_map):
-		at += 65 * step
+		at += 120 * step
 	var choices := []
 	for lane in [safe_lane - step, safe_lane + step]:
 		if lane >= 0 and lane < Track.LANES.size():
 			choices.append(lane)
-	if step == 2 or rng.randf() < lerpf(0.65, 0.94, level):
+	if step == 2 or rng.randf() < lerpf(0.65, 0.88, level):
 		safe_lane = choices[rng.randi_range(0, choices.size() - 1)]
-	var first := (safe_lane + rng.randi_range(1, 3)) % 4
-	for lane in range(Track.LANES.size()):
-		if lane == safe_lane or (lane != first and rng.randf() >= level * 0.93):
-			continue
-		var kind := 2 if lane != first and rng.randf() < 0.1 else 1
-		var motion: float = TRAFFIC_SPEED[lane] if kind == 1 else 0.0
-		# Stagger crossings independently, keeping the complete hitbox and
-		# vehicle sway inside the reserved window on either side of 'at'.
+
+	# Sample without replacement. Even late in a run, mix single cars and
+	# pairs with denser groups instead of repeating three-wide walls.
+	var lanes := [0, 1, 2, 3]
+	lanes.erase(safe_lane)
+	var count := 1
+	if rng.randf() < level * 0.86:
+		count += 1
+	if rng.randf() < level * 0.62:
+		count += 1
+	var spawned := 0
+	var has_truck := false
+	while spawned < count and not lanes.is_empty():
+		var lane: int = lanes.pop_at(rng.randi_range(0, lanes.size() - 1))
+		var kind := Kind.CAR
+		if spawned > 0 and rng.randf() < 0.10:
+			kind = Kind.CONE
+		elif not has_truck and garage.active_map != Track.CASUAL and rng.randf() < 0.12 + level * 0.12:
+			kind = Kind.TRUCK
+		var motion: float = TRAFFIC_SPEED[lane] + rng.randf_range(-0.06, 0.0)
+		if kind == Kind.CONE:
+			motion = 0.0
+		elif kind == Kind.TRUCK:
+			motion *= 0.76
 		var jitter: float = CROSSING_MARGIN - (CONTACT_DEPTH[kind] + TRAFFIC_SWAY) / (1.0 - motion)
-		objects.append({"at": at + rng.randf_range(-jitter, jitter), "lane": lane, "kind": kind,
-			"skin": rng.randi_range(0, rivals.size() - 1), "motion": motion, "phase": rng.randf_range(0, TAU)})
+		var encounter := at + rng.randf_range(-jitter, jitter)
+		if not lane_clear(lane, encounter, motion):
+			continue
+		var skins := trucks.size() if kind == Kind.TRUCK else rivals.size()
+		objects.append({"at": encounter, "lane": lane, "kind": kind, "motion": motion,
+			"skin": rng.randi_range(0, skins - 1), "phase": rng.randf_range(0, TAU)})
+		has_truck = has_truck or kind == Kind.TRUCK
+		spawned += 1
 	return at
 
 func object_position(object: Dictionary) -> Vector2:
 	# Anchor traffic to its crossing distance so braking cannot merge waves.
 	var ahead: float = object.at - distance
 	var relative := ahead
-	if object.kind == 1:
+	if object.kind in [Kind.CAR, Kind.TRUCK]:
 		# Each lane moves throughout the approach. Small independent speed
 		# variations keep vehicles staggered without closing the escape lane.
 		relative *= 1.0 - float(object.motion)
@@ -450,22 +522,27 @@ func _draw() -> void:
 		paint_showcase()
 		return
 	Track.paint(self, distance, bounds, player_y, garage.active_map)
+	# Coins sit on the road and can pass behind moving traffic.
 	for object in objects:
+		if object.kind == Kind.COIN and object.at - distance < player_y - bounds.position.y + 16:
+			var spin := 0.45 + 0.55 * absf(sin(elapsed * 10.0 + object.at / 70.0))
+			paint_sprite(coin_sprite, object_position(object), 2.0, spin)
+	for object in objects:
+		if object.kind == Kind.COIN:
+			continue
 		var point := object_position(object)
-		if point.y < bounds.position.y - 24 or point.y > bounds.end.y + 24:
+		if point.y < bounds.position.y - 36 or point.y > bounds.end.y + 36:
 			continue
 		match object.kind:
-			0:
-				var spin := 0.45 + 0.55 * absf(sin(elapsed * 10.0 + object.at / 70.0))
-				paint_sprite(coin_sprite, point, 2.0, spin)
-			1:
+			Kind.CAR, Kind.TRUCK:
+				var sprite: ImageTexture = trucks[object.skin] if object.kind == Kind.TRUCK else rivals[object.skin]
 				if object.get("motion", 0) < 0:
 					draw_set_transform(point, PI)
-					paint_sprite(rivals[object.skin], Vector2.ZERO, 2.4)
+					paint_sprite(sprite, Vector2.ZERO, 2.4)
 					draw_set_transform(Vector2.ZERO)
 				else:
-					paint_sprite(rivals[object.skin], point, 2.4)
-			2:
+					paint_sprite(sprite, point, 2.4)
+			Kind.CONE:
 				paint_sprite(cone_sprite, point, 2.5)
 	for particle in particles:
 		var color: Color = particle.color
@@ -618,21 +695,26 @@ func show_screen(next: State) -> void:
 			logo.variation_embolden = 1.05
 			logo.variation_transform = Transform2D(Vector2.RIGHT, Vector2(-0.15, 1), Vector2.ZERO)
 			heading.add_theme_font_override("font", logo)
-			heading.mouse_filter = Control.MOUSE_FILTER_STOP
-			heading.gui_input.connect(logo_input)
-			title_label("%s   ·   %d монет" % [Garage.MODELS[garage.active].name, garage.balance],
-				Rect2(15, 102, 330, 26), 16, WHITE)
+			if developer:
+				action("РАЗРАБОТЧИК   ·   ВЫЙТИ", Rect2(46, 105, 268, 43), logout)
+			else:
+				heading.mouse_filter = Control.MOUSE_FILTER_STOP
+				heading.gui_input.connect(logo_input)
+				title_label("%s   ·   %d монет" % [Garage.MODELS[garage.active].name, garage.balance],
+					Rect2(15, 102, 330, 26), 16, WHITE)
 			action("ИГРАТЬ", Rect2(30, 360, 300, 58), start_race, true)
 			action("РЕКОРДЫ", Rect2(30, 508, 145, 52), show_screen.bind(State.RECORDS))
 			action("ЗВУК", Rect2(185, 508, 145, 52), show_screen.bind(State.SETTINGS))
 			action("ГАРАЖ", Rect2(30, 433, 300, 58), open_garage)
 			action("КАРТЫ   ·   %s" % Garage.MAPS[garage.active_map].name, Rect2(30, 575, 300, 46), open_maps)
+		State.LOGIN:
+			draw_login()
 		State.MAPS:
 			draw_maps()
 		State.GARAGE:
 			draw_garage()
 		State.RACE:
-			title_label("ОЧКИ", Rect2(16, hud_top + 9, 110, 22), 13, MUTED, HORIZONTAL_ALIGNMENT_LEFT)
+			score_label = title_label("ОЧКИ", Rect2(16, hud_top + 9, 110, 22), 13, WHITE, HORIZONTAL_ALIGNMENT_LEFT)
 			hud_score = title_label("%05d" % score, Rect2(16, hud_top + 30, 112, 33), 28, WHITE, HORIZONTAL_ALIGNMENT_LEFT)
 			hud_coins = title_label("◆  %02d" % coins, Rect2(121, hud_top + 34, 69, 25), 17, GOLD)
 			hud_speed = title_label("%03d КМ/Ч" % int(speed * 0.72), Rect2(191, hud_top + 34, 95, 25), 15, MINT)
@@ -683,19 +765,57 @@ func logo_input(event: InputEvent) -> void:
 	var now := Time.get_ticks_msec()
 	logo_taps = logo_taps + 1 if now - last_logo_tap < 1000 else 1
 	last_logo_tap = now
-	if logo_taps == 5:
+	if logo_taps == 5 and not developer:
 		logo_taps = 0
-		garage.unlocked[Track.CASUAL] = true
-		save_settings()
-		route_preview = Track.CASUAL
-		show_screen(State.MAPS)
+		show_screen(State.LOGIN)
+
+func draw_login() -> void:
+	card(48, 260)
+	title_label("Вход разработчика", Rect2(32, 63, 296, 42), 25)
+	password = LineEdit.new()
+	password.position = Vector2(43, 120)
+	password.size = Vector2(274, 50)
+	password.placeholder_text = "Пароль"
+	password.secret = true
+	password.max_length = 64
+	password.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_PASSWORD
+	password.add_theme_font_size_override("font_size", 18)
+	password.text_submitted.connect(func(_value): login())
+	overlay.add_child(password)
+	login_message = title_label("Прогресс игрока сохранится", Rect2(32, 178, 296, 32), 15, MUTED)
+	action("НАЗАД", Rect2(43, 231, 128, 50), show_screen.bind(State.MENU))
+	action("ВОЙТИ", Rect2(187, 231, 130, 50), login, true)
+
+func login() -> void:
+	var valid := password.text.strip_edges().sha256_text() == PASSWORD_HASH
+	password.clear()
+	if not valid:
+		login_message.text = "Неверный пароль"
+		login_message.add_theme_color_override("font_color", PINK)
+		return
+	developer = true
+	garage = Garage.new()
+	garage.unlock_all()
+	garage.active_map = Track.CASUAL
+	records.clear()
+	player = previews[garage.active]
+	show_screen(State.MENU)
+
+func logout() -> void:
+	developer = false
+	garage = Garage.new()
+	records.clear()
+	load_settings()
+	sound.settings(music_on, effects_on)
+	player = previews[garage.active]
+	show_screen(State.MENU)
 
 func open_maps() -> void:
 	route_preview = garage.active_map
 	show_screen(State.MAPS)
 
 func browse_map(step: int) -> void:
-	var count := Garage.MAPS.size() if garage.unlocked[Track.CASUAL] else Track.CASUAL
+	var count := Garage.MAPS.size() if developer else Track.CASUAL
 	route_preview = posmod(route_preview + step, count)
 	show_screen(State.MAPS)
 
