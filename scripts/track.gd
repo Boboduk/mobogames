@@ -4,6 +4,7 @@ const LANES := [-78.0, -26.0, 26.0, 78.0]
 const WIDTH := 208.0
 const START := 2
 const WINTER := 2
+const NIGHT := 3
 const CASUAL := preload("res://scripts/garage.gd").CASUAL
 
 # Distance drives the surface, the warning and traction, including after a pause.
@@ -25,7 +26,7 @@ static func center(distance: float, route := 0) -> float:
 			return 180 + 21 * sin(distance / 100) - 10 * cos(distance / 160)
 		CASUAL:
 			return 180 + 14 * sin(distance / 260)
-		3:
+		NIGHT:
 			return 180 + 30 * pow(sin(distance / 196), 3)
 	return 180.0 + 19.0 * sin(distance / 175.0) + 10.0 * sin(distance / 87.0)
 
@@ -61,7 +62,7 @@ static func roadside(canvas: Node2D, p: Vector2, route: int, n: int) -> void:
 					var w := 2 + row * 2 + tier * 2
 					var color := Color("#faffff") if row < 3 else Color("#29767f")
 					canvas.draw_rect(Rect2(p + Vector2(-w, -22 + tier * 10 + row * 3), Vector2(w * 2, 4)), color)
-		3:
+		NIGHT:
 			canvas.draw_rect(Rect2(p - Vector2(16, 29), Vector2(32, 58)), Color("#342860"))
 			canvas.draw_rect(Rect2(p - Vector2(13, 26), Vector2(26, 52)), Color("#111732"))
 			for row in range(5):

@@ -61,7 +61,7 @@ func run() -> void:
 	check(game.effects_on != was_enabled, "Effect toggle did not respond")
 	tap_button(Vector2(160, 345))
 	tap_button(Vector2(160, 423))
-	tap_button(Vector2(160, 390))
+	tap_button(Vector2(160, 357))
 	check(game.state == Main.State.RACE, "Play button did not start a race")
 	check(game.objects.size() >= 4 and game.objects.all(func(o): return o.kind == Main.Kind.COIN), "Starting coins")
 	game.objects.clear()
@@ -94,13 +94,22 @@ func run() -> void:
 	game.start_race()
 	game.update_race(1.0 / 60)
 	check(game.objects.any(func(o): return o.kind != Main.Kind.COIN), "Traffic spawn")
+	game.objects.clear()
+	game.next_wave = 100000.0
 	for lane in range(4):
-		var car := {"at": 400.0, "kind": 1, "lane": lane, "motion": Main.TRAFFIC_SPEED[lane]}
-		var before := game.object_position(car).y
-		game.distance += 50
-		var shift := game.object_position(car).y - before
-		check(shift > 60 if lane < 2 else shift < 40 and shift > 0, "Distant traffic direction")
-		game.distance -= 50
+		game.objects.append({"at": 2000.0, "kind": 1 if lane % 2 else 3, "lane": lane, "motion": Main.TRAFFIC_SPEED[lane]})
+	for mode in [1, -1, 0]:
+		if mode != 0:
+			pedal(mode, true)
+		var before := game.objects.duplicate(true)
+		for frame in range(60):
+			game.update_race(1.0 / 60)
+		for lane in range(4):
+			var car := game.objects[lane]
+			check(absf(car.at - before[lane].at - Main.TRAFFIC_SPEED[lane]) < 0.01, "Traffic speed follows pedal")
+			check(is_equal_approx(game.player_y + game.distance - game.object_position(car).y, car.at), "Camera projection")
+		if mode != 0:
+			pedal(mode, false)
 	game.objects.clear()
 	game.next_wave = 100000.0
 	pedal(1, true)
@@ -108,7 +117,7 @@ func run() -> void:
 		game.update_race(1.0 / 60)
 	check(game.speed == 225, "Throttle maximum")
 	for encounter in range(2):
-		game.objects.append({"at": game.distance + 38, "lane": 3, "kind": 1, "skin": 0, "motion": 0.34})
+		game.objects.append({"at": game.distance + 38, "lane": 3, "kind": 1, "skin": 0, "motion": 54.0})
 		for frame in range(28):
 			game.update_race(1.0 / 60)
 	check(game.passes == 2 and game.pass_bonus == 225, "Close pass combo")
@@ -125,7 +134,7 @@ func run() -> void:
 	game.effects_on = false
 	game.sound.settings(false, false)
 	check(not game.sound.pickup.playing, "Mute pickup")
-	game.objects.append({"at": game.distance, "lane": 2, "kind": 1, "skin": 0, "motion": 0.41})
+	game.objects.append({"at": game.distance, "lane": 2, "kind": 1, "skin": 0, "motion": 54.0})
 	game.update_race(1.0 / 60.0)
 	check(game.state == Main.State.CRASH and game.particles.size() >= 58, "Crash did not trigger effects")
 	game._physics_process(0.71)
@@ -133,11 +142,26 @@ func run() -> void:
 	var saved := ConfigFile.new()
 	check(saved.load(game.save_path) == OK and game.score in saved.get_value("race", "scores", []),
 		"Score was not persisted")
+	var coast_score := game.score
+	check(game.best_score(0) == coast_score and game.best_score(1) == 0, "Score stored against wrong map")
+	game.garage.active_map = 1
+	for value in [7, 1, 4, 6, 8, 2, 5]:
+		game.score = value
+		game.record_score()
+	game.garage.active_map = 0
+	game.save_settings()
+	game.map_records.clear()
+	game.load_settings()
+	check(game.best_score(0) == coast_score and game.map_records[1] == [8, 7, 6, 5, 4], "Separate map rankings after reload")
 	tap_button(Vector2(160, 375))
 	check(game.state == Main.State.RACE and game.coins == 0 and game.score == 0, "Retry did not reset the race")
 	game.show_screen(Main.State.MENU)
 	tap_button(Vector2(100, 530))
-	check(game.state == Main.State.RECORDS, "Records button did not open")
+	check(game.state == Main.State.RECORDS and game.board_route == 0, "Records button did not open")
+	tap_button(Vector2(61, 160))
+	check(game.board_route == -1, "Combined board unavailable")
+	tap_button(Vector2(61, 160))
+	check(game.board_route == Track.NIGHT, "Developer board visible to ordinary player")
 	game.show_screen(Main.State.MENU)
 	tap_button(Vector2(160, 459))
 	check(game.state == Main.State.GARAGE and game.garage.balance == 1, "Garage balance")
@@ -237,7 +261,7 @@ func run() -> void:
 	game.road_offset = Track.LANES[0]
 	for frame in range(60):
 		game.update_race(1.0 / 60)
-	check(game.score == int((2 * game.distance - normal_distance) / 10.0) and game.score_label.text.contains("×2"), "Oncoming multiplier")
+	check(game.score == int((5 * game.distance - 4 * normal_distance) / 10.0) and game.score_label.text.contains("×5"), "Oncoming multiplier")
 	game.start_race()
 	check(game.oncoming_distance == 0.0, "Bonus reset")
 	game.objects.clear()
@@ -245,11 +269,11 @@ func run() -> void:
 	game.spawn_coins(0, Main.MIN_SPACING)
 	check(game.objects.size() >= 4, "More coins between dense groups")
 	game.objects.clear()
-	game.objects.append({"kind": Main.Kind.CONE, "lane": 2, "motion": 0.0, "at": 200.0})
-	check(not game.lane_clear(2, 490.0, 0.41), "Vehicle can overlap a cone")
-	check(game.lane_clear(3, 490.0, 0.41) and game.lane_clear(2, 1100.0, 0.41), "Clear lane rejected")
+	game.objects.append({"kind": Main.Kind.CONE, "lane": 0, "motion": 0.0, "at": 200.0})
+	check(not game.lane_clear(0, 490.0, -88.0), "Vehicle can overlap a cone")
+	check(game.lane_clear(3, 490.0, 54.0) and game.lane_clear(0, 1100.0, -88.0), "Clear lane rejected")
 	game.objects.clear()
-	game.objects.append({"kind": Main.Kind.TRUCK, "lane": 2, "motion": 0.3, "at": 60.0, "skin": 0})
+	game.objects.append({"kind": Main.Kind.TRUCK, "lane": 2, "motion": 54.0, "at": 45.0, "skin": 0})
 	game.update_race(1.0 / 60)
 	check(game.state == Main.State.CRASH, "Long truck hitbox")
 	game.garage.active_map = 0
@@ -263,29 +287,42 @@ func run() -> void:
 		game.objects.clear()
 		var total := 0.0
 		var offsets := {}
-		var crossing := 0.0
+		game.distance = 0.0
+		var crossing := 600.0
 		var trucks := 0
 		var sizes := {}
+		var spawned := 0
 		for i in range(100):
 			var spacing := game.traffic_spacing()
+			# Keep the spawn horizon 600 units ahead at a constant 250 units/s.
+			game.distance += spacing
+			for i_old in range(game.objects.size() - 1, -1, -1):
+				var existing := game.objects[i_old]
+				existing.at += existing.motion * spacing / 250.0
+				if existing.at < game.distance - 230:
+					game.objects.remove_at(i_old)
 			var previous := game.objects.size()
 			crossing = game.spawn_wave(crossing + spacing)
 			var count := game.objects.size() - previous
+			spawned += count
 			sizes[count] = true
 			check(count >= 1 and count <= 3, "Missing or blocked traffic group")
 			for j in range(previous, game.objects.size()):
 				var o := game.objects[j]
 				if o.kind == Main.Kind.TRUCK:
 					trucks += 1
-				var window: float = absf(o.at - crossing) + (Main.CONTACT_DEPTH[o.kind] + Main.TRAFFIC_SWAY) / (1.0 - o.motion)
-				check(window <= Main.CROSSING_MARGIN + 0.001 and o.lane != game.safe_lane, "Obstacle outside safe window")
+				check(absf(o.at - crossing) <= 64.0, "Obstacle outside group")
+				if o.lane >= 2:
+					for other in game.objects.slice(0, j):
+						if other.lane >= 2:
+							check(absf(o.at - other.at) >= 220, "No room to change lanes")
 			offsets[roundi(game.objects.back().at - crossing)] = true
 			total += spacing
 		check(trucks > 0 and (points == 0 or sizes.size() == 3), "Varied group sizes and trucks")
 		check(offsets.size() > 15, "Predictable crossing positions")
-		counts.append(game.objects.size())
+		counts.append(spawned)
 		gaps.append(total / 100.0)
-	check(counts[0] == 100 and counts[1] > 130 and counts[1] < 220 and counts[2] > 205 and counts[2] > counts[1], "Traffic count by score")
+	check(counts[0] == 100 and counts[1] > 130 and counts[1] < 220 and counts[2] > 180 and counts[2] > counts[1], "Traffic count by score")
 	check(gaps[0] > gaps[1] and gaps[1] > gaps[2], "Traffic spacing by score")
 	print("100 groups at 0/1100/2200 points: ", counts, " vehicles and cones. Average gaps: ", gaps)
 
@@ -315,42 +352,62 @@ func run() -> void:
 		game.update_race(1.0 / 60)
 	check(game.speed < 150 and game.road_offset == Track.LANES[2], "Dry traction after ice")
 	pedal(-1, false)
-	var visited := {}
-	var double_changes := 0
-	var coin_lanes := {}
+	game.show_screen(Main.State.MENU)
+	tap_button(Vector2(170, 415))
+	check(game.bot != null and game.state == Main.State.RACE, "Sprint button")
+	game.objects.clear()
+	game.next_wave = 100000
+	game.objects.append({"kind": 3, "lane": 3, "motion": 54.0, "at": 90.0, "skin": 0})
+	game.update_race(1.0 / 60)
+	check(game.bot.lane == 2 and game.bot.offset < 78, "Bot failed to avoid truck")
+	var paused_at := game.bot.distance
+	game.show_screen(Main.State.PAUSE)
+	game._physics_process(1.0)
+	check(game.bot.distance == paused_at, "Bot moved while paused")
+	game.show_screen(Main.State.RACE)
+	game.bot.distance = Main.Sprint.LENGTH - 1
+	game.update_race(1.0 / 60)
+	check(game.state == Main.State.OVER and game.result == "БОТ ПОБЕДИЛ", "Bot finish")
+	tap_button(Vector2(150, 375))
+	check(game.bot != null and game.bot.distance == 0 and game.distance == 0, "Retry sprint")
+	game.distance = Main.Sprint.LENGTH - 1
+	game.update_race(1.0 / 60)
+	check(game.result == "ПОБЕДА" and game.state == Main.State.OVER and game.distance == Main.Sprint.LENGTH, "Player finish")
+	game.show_screen(Main.State.MENU)
+	tap_button(Vector2(160, 357))
+	check(game.bot == null, "Sprint state leaked into endless")
+	var changes := 0
 	for run_id in range(28):
 		var map_id := run_id % 4
 		var model := run_id / 4
 		game.garage.active = model
 		game.garage.levels[model] = 3
 		game.garage.active_map = map_id
-		game.start_race()
-		game.objects.clear()
-		game.score = 4000
-		game.next_wave = 1000000
+		game.start_race(true)
+		game.pass_bonus = 4000
 		pedal(1, true)
-		var route := []
-		var at := 0.0
-		for wave in range(40):
-			at = game.spawn_wave(at + Main.MIN_SPACING)
-			route.append({"at": at, "lane": game.safe_lane})
-			visited[game.safe_lane] = true
-			game.spawn_coins(at, Main.MIN_SPACING)
-			for coin in game.objects.slice(-4):
-				check(coin.at > at + Main.CROSSING_MARGIN and coin.at < at + Main.MIN_SPACING - Main.CROSSING_MARGIN and coin.kind == 0, "Coins in traffic row")
-				coin_lanes[coin.lane] = true
-		for row in route:
-			var change: int = row.lane - game.target_lane
-			if abs(change) == 2:
-				double_changes += 1
-			for i in range(abs(change)):
-				swipe(Vector2(65 * signi(change), 0))
-			while game.distance < row.at + Main.CROSSING_MARGIN and game.state == Main.State.RACE:
-				game.update_race(1.0 / 60)
+		# Drive the whole sprint using only visible right-lane traffic.
+		for frame in range(3600):
+			var move := false
+			var free := true
+			for o in game.objects:
+				if o.kind == Main.Kind.COIN or o.lane < 2:
+					continue
+				var ahead: float = o.at - game.distance
+				var look := 245.0 if map_id == Track.WINTER else 155.0
+				if o.lane == game.target_lane and ahead > 0 and ahead < look:
+					move = true
+				if o.lane != game.target_lane and ahead > -58 and ahead < look:
+					free = false
+			if move and free:
+				swipe(Vector2(65 if game.target_lane == 2 else -65, 0))
+				changes += 1
+			game.update_race(1.0 / 60)
 			if game.state != Main.State.RACE:
-				check(false, "Blocked pass on map %d at %d" % [map_id, row.at])
 				break
-	check(double_changes > 30 and coin_lanes.size() == 4, "Varied maneuvers and coins")
+		check(game.result == "ПОБЕДА", "Unreachable sprint finish, map %d model %d: %s" % [map_id, model, game.result])
+	check(changes > 30, "Insufficient overtakes")
+	game.start_race()
 	root.size = Vector2i(636, 1400)
 	await process_frame
 	check(game.bounds.size.y > 785 and game.bounds.size.x >= 359, "Tall display coverage")
@@ -359,7 +416,6 @@ func run() -> void:
 	game.hud_top = Main.header_offset(108, 2.0)
 	game.show_screen(Main.State.RACE)
 	check(game.hud_top == 59 and game.hud_pass.get_global_rect().position.y > 54, "Camera clearance")
-	check(visited.size() == 4, "All four lanes used")
 	pedal(-1, true)
 	check(game.gear == -1, "Brake on tall display")
 	pedal(-1, false)
@@ -371,5 +427,5 @@ func run() -> void:
 	game.queue_free()
 	await create_timer(0.20).timeout
 	await process_frame
-	print("Smoke test: menu, sound settings, swipes, pause, speed modes, traffic, close passes, coins, crash, records, retry, garage, developer login, trucks, oncoming multiplier, winter grip, score density, 1120 dense waves, tall display")
+	print("Smoke test: menu, sound settings, swipes, pause, speed modes, traffic, close passes, coins, crash, records, retry, garage, developer login, trucks, oncoming multiplier, winter grip, score density, fixed world speeds, map leaderboards, 28 full sprints, tall display")
 	quit(1 if failed else 0)
