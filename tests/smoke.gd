@@ -98,18 +98,25 @@ func run() -> void:
 	game.next_wave = 100000.0
 	for lane in range(4):
 		game.objects.append({"at": 2000.0, "kind": 1 if lane % 2 else 3, "lane": lane, "motion": Main.TRAFFIC_SPEED[lane]})
+	var previous_flow := 1.0
 	for mode in [1, -1, 0]:
 		if mode != 0:
 			pedal(mode, true)
 		var before := game.objects.duplicate(true)
+		var total := 0.0
 		for frame in range(60):
 			game.update_race(1.0 / 60)
+			total += game.traffic_scale() / 60.0
+		check(game.traffic_scale() > previous_flow, "Flow did not accelerate with time")
+		previous_flow = game.traffic_scale()
 		for lane in range(4):
 			var car := game.objects[lane]
-			check(absf(car.at - before[lane].at - Main.TRAFFIC_SPEED[lane]) < 0.01, "Traffic speed follows pedal")
+			check(absf(car.at - before[lane].at - Main.TRAFFIC_SPEED[lane] * total) < 0.01, "Traffic speed follows pedal")
 			check(is_equal_approx(game.player_y + game.distance - game.object_position(car).y, car.at), "Camera projection")
 		if mode != 0:
 			pedal(mode, false)
+	game.elapsed = 500
+	check(is_equal_approx(game.traffic_scale(), Main.MAX_TRAFFIC_SCALE), "Flow speed cap")
 	game.objects.clear()
 	game.next_wave = 100000.0
 	pedal(1, true)
@@ -354,12 +361,20 @@ func run() -> void:
 	pedal(-1, false)
 	game.show_screen(Main.State.MENU)
 	tap_button(Vector2(170, 415))
-	check(game.bot != null and game.state == Main.State.RACE, "Sprint button")
+	check(game.state == Main.State.DIFFICULTY, "Difficulty selection")
+	tap_button(Vector2(160, 416))
+	check(game.bot != null and game.state == Main.State.RACE and game.bot.difficulty == 2, "Hard sprint")
+	check(game.traffic_scale() == 1.0, "Flow speed reset")
+	swipe(Vector2(80, 0))
+	check(game.target_lane == 2, "Swipe into adjacent rival")
 	game.objects.clear()
 	game.next_wave = 100000
 	game.objects.append({"kind": 3, "lane": 3, "motion": 54.0, "at": 90.0, "skin": 0})
 	game.update_race(1.0 / 60)
-	check(game.bot.lane == 2 and game.bot.offset < 78, "Bot failed to avoid truck")
+	check(game.bot.lane == 3 and game.bot.offset == 78, "Bot tried to merge through player")
+	game.distance = 250.0
+	game.update_race(1.0 / 60)
+	check(game.bot.lane == 2 and game.bot.offset < 78, "Bot failed to pass after lane cleared")
 	var paused_at := game.bot.distance
 	game.show_screen(Main.State.PAUSE)
 	game._physics_process(1.0)
@@ -369,13 +384,62 @@ func run() -> void:
 	game.update_race(1.0 / 60)
 	check(game.state == Main.State.OVER and game.result == "БОТ ПОБЕДИЛ", "Bot finish")
 	tap_button(Vector2(150, 375))
-	check(game.bot != null and game.bot.distance == 0 and game.distance == 0, "Retry sprint")
+	check(game.bot != null and game.bot.distance == 0 and game.distance == 0 and game.bot.difficulty == 2, "Retry sprint")
 	game.distance = Main.Sprint.LENGTH - 1
 	game.update_race(1.0 / 60)
 	check(game.result == "ПОБЕДА" and game.state == Main.State.OVER and game.distance == Main.Sprint.LENGTH, "Player finish")
 	game.show_screen(Main.State.MENU)
 	tap_button(Vector2(160, 357))
 	check(game.bot == null, "Sprint state leaked into endless")
+	# Follow a braking player with the passing lane occupied, then pass cleanly.
+	game.garage.active = 6
+	game.garage.levels[6] = 3
+	game.start_race(true)
+	game.objects.clear()
+	game.next_wave = 100000
+	game.distance = 100.0
+	game.road_offset = Track.LANES[3]
+	game.target_lane = 3
+	game.speed = 120
+	game.bot.speed = 420
+	game.objects.append({"kind": 3, "lane": 2, "motion": 54.0, "at": 125.0, "skin": 0})
+	pedal(-1, true)
+	for frame in range(45):
+		game.update_race(1.0 / 60)
+		check(game.distance - game.bot.distance >= 49.99, "Rival ran into braking player")
+	game.objects.clear()
+	for frame in range(100):
+		game.update_race(1.0 / 60)
+		var rival := game.bot.position(game.distance, game.player_y, game.garage.active_map)
+		check(absf(rival.y - game.player_y) >= 46 or absf(rival.x - game.player_x) >= 35, "Rival passed through player")
+	check(game.bot.distance > game.distance and game.bot.lane == 2, "Bot never passed")
+	pedal(-1, false)
+	game.start_race(true)
+	game.objects.clear()
+	game.next_wave = 100000
+	game.bot.lane = 2
+	game.bot.offset = Track.LANES[2]
+	game.bot.distance = 65.0
+	game.speed = 425
+	for frame in range(15):
+		game.update_race(1.0 / 60)
+		check(game.bot.distance - game.distance >= 49.99, "Player ran through rival")
+	var finishing_gaps := []
+	for level in range(3):
+		game.show_screen(Main.State.DIFFICULTY)
+		tap_button(Vector2(158, 238 + 91 * level))
+		check(game.bot.difficulty == level, "Difficulty button")
+		game.objects.clear()
+		game.next_wave = 100000
+		pedal(1, true)
+		for frame in range(3600):
+			game.update_race(1.0 / 60)
+			if game.state != Main.State.RACE:
+				break
+		finishing_gaps.append(game.distance - game.bot.distance)
+	check(finishing_gaps[0] > finishing_gaps[1] and finishing_gaps[1] > finishing_gaps[2] and finishing_gaps[2] > 0, "Difficulty balance")
+	print("Fully upgraded Viper, clear road, finish gaps (m): ", finishing_gaps.map(func(gap): return gap / 5.0))
+	game.difficulty = Main.Sprint.Difficulty.NORMAL
 	var changes := 0
 	for run_id in range(28):
 		var map_id := run_id % 4
@@ -403,6 +467,8 @@ func run() -> void:
 				swipe(Vector2(65 if game.target_lane == 2 else -65, 0))
 				changes += 1
 			game.update_race(1.0 / 60)
+			var rival := game.bot.position(game.distance, game.player_y, map_id)
+			check(absf(rival.y - game.player_y) >= 46 or absf(rival.x - game.player_x) >= 35, "Racers overlap")
 			if game.state != Main.State.RACE:
 				break
 		check(game.result == "ПОБЕДА", "Unreachable sprint finish, map %d model %d: %s" % [map_id, model, game.result])
@@ -427,5 +493,5 @@ func run() -> void:
 	game.queue_free()
 	await create_timer(0.20).timeout
 	await process_frame
-	print("Smoke test: menu, sound settings, swipes, pause, speed modes, traffic, close passes, coins, crash, records, retry, garage, developer login, trucks, oncoming multiplier, winter grip, score density, fixed world speeds, map leaderboards, 28 full sprints, tall display")
+	print("Smoke test: menu, sound settings, swipes, pause, speed modes, traffic, close passes, coins, crash, records, retry, garage, developer login, trucks, oncoming multiplier, winter grip, score density, time-based traffic, difficulty, separation, map leaderboards, 28 full sprints, tall display")
 	quit(1 if failed else 0)

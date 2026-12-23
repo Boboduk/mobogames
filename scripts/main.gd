@@ -14,7 +14,7 @@ const WHITE := Color("#f0f3ff")
 const MUTED := Color("#a3b1cf")
 const PINK := Color("#ff795f")
 
-enum State { MAPS, GARAGE, MENU, RACE, CRASH, OVER, RECORDS, SETTINGS, PAUSE, LOGIN }
+enum State { MAPS, GARAGE, MENU, RACE, CRASH, OVER, RECORDS, SETTINGS, PAUSE, LOGIN, DIFFICULTY }
 var state := State.MENU
 var sound := Sound.new()
 var rng := RandomNumberGenerator.new()
@@ -34,11 +34,14 @@ var player_y := 465.0
 var hud_top := 36.0
 # Signed world units per second, independent of throttle and braking.
 const TRAFFIC_SPEED := [-88.0, -72.0, 54.0, 54.0]
+const MAX_TRAFFIC_SCALE := 1.33 # Keep following traffic below the player's minimum speed.
+const TRAFFIC_RAMP_SECONDS := 60.0
 const ONCOMING_MULTIPLIER := 5
 const MIN_SPACING := 290.0
 const FULL_TRAFFIC_SCORE := 2200.0
 var swipes := {}
 var target_lane := Track.START
+var lane_warning_until := 0.0
 var pedals := {}
 var gear: int:
 	get:
@@ -65,6 +68,7 @@ var hud_speed: Label
 var records: Array[int] = []
 var map_records := {}
 var board_route := -1
+var difficulty := Sprint.Difficulty.NORMAL
 var bot: Sprint
 var bot_sprite: ImageTexture
 var sprint_hud: Label
@@ -169,7 +173,7 @@ func go_back() -> void:
 			show_screen(State.PAUSE)
 		State.PAUSE:
 			show_screen(State.RACE)
-		State.RECORDS, State.SETTINGS, State.OVER, State.GARAGE, State.MAPS, State.LOGIN:
+		State.RECORDS, State.SETTINGS, State.OVER, State.GARAGE, State.MAPS, State.LOGIN, State.DIFFICULTY:
 			show_screen(State.MENU)
 
 func load_settings() -> void:
@@ -215,9 +219,10 @@ func start_race(duel := false) -> void:
 	distance = 0.0
 	elapsed = 0.0
 	speed = 92.0
-	bot = Sprint.new(garage.max_speed(garage.active), garage.acceleration(garage.active), Garage.MODELS[garage.active].turn) if duel else null
+	bot = Sprint.new(garage.max_speed(garage.active), garage.acceleration(garage.active), Garage.MODELS[garage.active].turn, difficulty) if duel else null
 	result = ""
 	target_lane = Track.START
+	lane_warning_until = 0.0
 	next_wave = rng.randf_range(750, 1100) if garage.active_map == Track.CASUAL else rng.randf_range(380, 560)
 	road_offset = Track.LANES[target_lane]
 	steering_velocity = 0.0
@@ -237,7 +242,13 @@ func start_race(duel := false) -> void:
 	show_screen(State.RACE)
 
 func change_lane(direction: int) -> void:
-	target_lane = clampi(target_lane + direction, 0, Track.LANES.size() - 1)
+	var next := clampi(target_lane + direction, 0, Track.LANES.size() - 1)
+	if bot and absf(bot.distance - distance) < Sprint.SIDE_BY_SIDE:
+		if absf(Track.LANES[next] - bot.offset) < Sprint.SIDE_GAP:
+			lane_warning_until = elapsed + 0.55
+			return
+	target_lane = next
+	lane_warning_until = 0.0
 
 func pedal_center(side: int) -> Vector2:
 	var x := bounds.position.x + 46 if side < 0 else bounds.end.x - 46
@@ -315,22 +326,8 @@ func update_race(delta: float) -> void:
 	if Track.icy(distance, garage.active_map) and speed > pace:
 		rate = minf(rate, 84.0 if brake else 48.0)
 	speed = move_toward(speed, pace, delta * rate)
-	if bot:
-		# Compare finish times inside the frame, including a photo finish.
-		var finish_time := (Sprint.LENGTH - distance) / speed
-		bot.steer(delta, objects, garage.active_map)
-		var rival_time := (Sprint.LENGTH - bot.distance) / bot.speed
-		if minf(finish_time, rival_time) <= delta:
-			result = "ПОБЕДА" if finish_time <= rival_time else "БОТ ПОБЕДИЛ"
-			delta = minf(finish_time, rival_time)
-		bot.distance += bot.speed * delta
-	elapsed += delta
-	# Integrate each car in road coordinates. Only the camera follows the player.
-	for object in objects:
-		if object.kind in [Kind.CAR, Kind.TRUCK]:
-			object.at += object.motion * delta
-	distance += speed * delta
-	var on_ice := Track.icy(distance, garage.active_map)
+	var previous_offset := road_offset
+	var on_ice := Track.icy(distance + speed * delta, garage.active_map)
 	var remaining: float = Track.LANES[target_lane] - road_offset
 	var turn_speed: float = signf(remaining) * model.turn
 	if on_ice:
@@ -343,6 +340,36 @@ func update_race(delta: float) -> void:
 	else:
 		road_offset = clampf(road_offset + step, Track.LANES.front(), Track.LANES.back())
 		steering_velocity = turn_speed
+	if bot:
+		var old_bot_offset := bot.offset
+		bot.steer(delta, objects, garage.active_map, traffic_scale(), distance, speed, road_offset, target_lane)
+		if absf(distance - bot.distance) < Sprint.SIDE_BY_SIDE and absf(road_offset - bot.offset) < Sprint.SIDE_GAP:
+			# Both moved towards the same lane during this frame. Cancel the merge.
+			road_offset = previous_offset
+			steering_velocity = 0.0
+			bot.offset = old_bot_offset
+			# Return both racers to lane centres on their own side of the gap.
+			var player_left := road_offset < bot.offset
+			var lane_width: float = Track.LANES[1] - Track.LANES[0]
+			var from_left: float = (road_offset - Track.LANES[0]) / lane_width
+			target_lane = floori(from_left) if player_left else ceili(from_left)
+			bot.lane = 3 if player_left and bot.offset > Track.LANES[2] else 2
+			lane_warning_until = elapsed + 0.55
+		speed = bot.limit_speed(delta, distance, speed, road_offset)
+		# Compare finish times inside the frame, including a photo finish.
+		var finish_time := (Sprint.LENGTH - distance) / speed
+		var rival_time := (Sprint.LENGTH - bot.distance) / bot.speed
+		if minf(finish_time, rival_time) <= delta:
+			result = "ПОБЕДА" if finish_time <= rival_time else "БОТ ПОБЕДИЛ"
+			delta = minf(finish_time, rival_time)
+		bot.distance += bot.speed * delta
+	elapsed += delta
+	var flow := traffic_scale()
+	# Integrate each car in road coordinates. Only the camera follows the player.
+	for object in objects:
+		if object.kind in [Kind.CAR, Kind.TRUCK]:
+			object.at += object.motion * flow * delta
+	distance += speed * delta
 	player_x = Track.center(distance, garage.active_map) + road_offset
 	combo_time = maxf(0.0, combo_time - delta)
 	if combo_time == 0:
@@ -409,12 +436,19 @@ func update_race(delta: float) -> void:
 	hint.visible = on_ice or ice_ahead or elapsed < 6
 	hint.text = "ЛЁД" if on_ice else ("ВПЕРЕДИ ЛЁД" if ice_ahead else "←  СВАЙП  →")
 	hint.modulate = Color("#84eaff") if on_ice or ice_ahead else WHITE
+	if elapsed < lane_warning_until and not on_ice and not ice_ahead:
+		hint.visible = true
+		hint.text = "ЗАНЯТО"
+		hint.modulate = GOLD
 	hud_gear.text = ["ЗАМЕДЛИТЬ", "КРУИЗ", "ГАЗ"][gear + 1]
 	hud_gear.modulate = [PINK, WHITE, MINT][gear + 1]
 	hud_pass.text = "ОБГОН ×%d" % combo if combo > 0 else "ОБГОНЫ  %d" % passes
 	hud_score.text = "%05d" % score
 	hud_coins.text = "◆  %02d" % coins
 	hud_speed.text = "%03d КМ/Ч" % int(speed * 0.72)
+
+func traffic_scale() -> float:
+	return lerpf(1.0, MAX_TRAFFIC_SCALE, clampf(elapsed / TRAFFIC_RAMP_SECONDS, 0.0, 1.0))
 
 func density() -> float:
 	if garage.active_map == Track.CASUAL:
@@ -442,7 +476,7 @@ func spawn_coins(crossing: float, spacing: float) -> void:
 
 func lane_clear(lane: int, at: float, motion: float) -> bool:
 	# Leave a path through the two right lanes even if the player changes
-	# speed. Vehicles on that side share a fixed speed and keep their gaps.
+	# speed. Vehicles on that side accelerate together and keep their gaps.
 	for old in objects:
 		if old.kind == Kind.COIN:
 			continue
@@ -455,7 +489,7 @@ func lane_clear(lane: int, at: float, motion: float) -> bool:
 			# both racers have passed it, even at minimum cruise speed.
 			var rear := minf(distance, bot.distance) if bot else distance
 			var lifetime := maxf(0.0, (old.at - rear + bounds.size.y * 0.3 + 50.0) / (75.0 - old.motion))
-			if at - old.at + minf(0.0, motion - old.motion) * lifetime < 84.0:
+			if at - old.at + minf(0.0, motion - old.motion) * MAX_TRAFFIC_SCALE * lifetime < 84.0:
 				return false
 	return true
 
@@ -598,9 +632,12 @@ func _draw() -> void:
 		if rival.y >= bounds.position.y - 25 and rival.y <= bounds.end.y + 48:
 			draw_rect(Rect2(rival + Vector2(-14, -11), Vector2(28, 32)), Color("#101426aa"))
 			paint_sprite(bot_sprite, rival, 2.5)
-			draw_rect(Rect2(rival + Vector2(-17, -45), Vector2(34, 18)), Color("#641c39"))
-			draw_string(ThemeDB.fallback_font, rival + Vector2(-17, -31), "БОТ", HORIZONTAL_ALIGNMENT_CENTER, 34, 12, WHITE)
-			draw_colored_polygon(PackedVector2Array([rival + Vector2(-5,-27), rival + Vector2(5,-27), rival + Vector2(0,-22)]), PINK)
+			var below := rival.y > player_y and rival.y - player_y < 78 and absf(rival.x - player_x) < 40
+			var label_y := 27 if below else -45
+			draw_rect(Rect2(rival + Vector2(-17, label_y), Vector2(34, 18)), Color("#641c39"))
+			draw_string(ThemeDB.fallback_font, rival + Vector2(-17, label_y + 14), "БОТ", HORIZONTAL_ALIGNMENT_CENTER, 34, 12, WHITE)
+			var arrow := 27 if below else -27
+			draw_colored_polygon(PackedVector2Array([rival + Vector2(-5, arrow), rival + Vector2(5, arrow), rival + Vector2(0, arrow * 0.8)]), PINK)
 	if state in [State.RACE, State.PAUSE] or (state == State.OVER and result != "АВАРИЯ"):
 		var point := Vector2(player_x, player_y)
 		draw_rect(Rect2(point + Vector2(-14, -11), Vector2(28, 32)), Color("#101426aa"))
@@ -762,11 +799,13 @@ func show_screen(next: State) -> void:
 				title_label("%s   ·   %d монет" % [Garage.MODELS[garage.active].name, garage.balance],
 					Rect2(15, 102, 330, 26), 16, WHITE)
 			action("ИГРАТЬ", Rect2(30, 332, 300, 53), start_race, true)
-			action("СПРИНТ С БОТОМ  ·  2 КМ", Rect2(30, 395, 300, 46), start_race.bind(true))
+			action("СПРИНТ С БОТОМ  ·  2 КМ", Rect2(30, 395, 300, 46), show_screen.bind(State.DIFFICULTY))
 			action("РЕКОРДЫ", Rect2(30, 508, 145, 52), open_records)
 			action("ЗВУК", Rect2(185, 508, 145, 52), show_screen.bind(State.SETTINGS))
 			action("ГАРАЖ", Rect2(30, 451, 300, 46), open_garage)
 			action("КАРТЫ   ·   %s" % Garage.MAPS[garage.active_map].name, Rect2(30, 575, 300, 46), open_maps)
+		State.DIFFICULTY:
+			draw_difficulty()
 		State.LOGIN:
 			draw_login()
 		State.MAPS:
@@ -791,7 +830,7 @@ func show_screen(next: State) -> void:
 			card(157, 326)
 			var won := result == "ПОБЕДА"
 			title_label(result, Rect2(30, 166, 300, 50), 33, MINT if won else PINK)
-			var mode := "Спринт" if bot else "Заезд"
+			var mode: String = Sprint.LEVELS[difficulty].name if bot else "Заезд"
 			title_label("%s  ·  %d м  ·  %.1f с" % [mode, roundi(distance / 5.0), elapsed],
 				Rect2(30, 210, 300, 22), 14, MUTED)
 			var caption := "НОВЫЙ РЕКОРД" if new_record else "ОЧКИ"
@@ -829,6 +868,22 @@ func show_screen(next: State) -> void:
 			action("ПРОДОЛЖИТЬ", Rect2(44, 282, 272, 48), show_screen.bind(State.RACE), true)
 			action("ГЛАВНОЕ МЕНЮ", Rect2(44, 351, 272, 45), show_screen.bind(State.MENU))
 	queue_redraw()
+
+func draw_difficulty() -> void:
+	card(72, 496)
+	title_label("СПРИНТ  ·  2 КМ", Rect2(30, 89, 300, 42), 30)
+	title_label(Garage.MAPS[garage.active_map].name, Rect2(30, 133, 300, 28), 17, GOLD)
+	title_label("Выберите сложность бота", Rect2(30, 170, 300, 28), 17, WHITE)
+	var details := ["Плавный разгон", "Уверенные обгоны", "Быстрый старт и резкие манёвры"]
+	for i in range(Sprint.LEVELS.size()):
+		var y := 214 + i * 91
+		action(Sprint.LEVELS[i].name.to_upper(), Rect2(45, y, 270, 47), launch_sprint.bind(i), i == difficulty)
+		title_label(details[i], Rect2(32, y + 49, 296, 28), 14, MUTED)
+	action("НАЗАД", Rect2(45, 500, 270, 45), show_screen.bind(State.MENU))
+
+func launch_sprint(level: int) -> void:
+	difficulty = level
+	start_race(true)
 
 func logo_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
